@@ -141,6 +141,22 @@ export function escalateUsbRecovery(kind: 'device-in-use' | 'device-disconnected
 }
 
 /**
+ * Go straight to `replug`, skipping the `reconnecting` wait: for a failure we
+ * already know only a replug fixes (a DAPLink that stopped answering CMSIS-DAP
+ * commands, see daplink-watch.ts). Call after `usbStatus` has left
+ * `connected`, or the ladder counts as moot.
+ */
+export function requireUsbReplug(): void {
+  if (recoveryMoot(getState())) return;
+  if (currentRung === 'replug' || currentRung === 'reload') return;
+  pass = 0;
+  generation += 1;
+  clearTimer();
+  setRung('replug');
+  appendLog({ direction: 'info', text: 'USB recovery → replug' });
+}
+
+/**
  * The user confirmed they re-plugged the Calliope (the `replug` rung's "Erneut
  * verbinden"). Drop back to the waiting stage for a moment — the UI fires a
  * fresh connect alongside this. If it lands, the auto-clear watcher tears the

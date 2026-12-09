@@ -24,7 +24,17 @@ import { friendlyNameFromDeviceId } from './friendly-name';
 import { startHeartbeat, stopHeartbeat } from './serial';
 import { classifyUsbError, isExpectedRebootWindow, markExpectedReboot, SEGGER_JLINK_VENDOR_ID, connectionError, connectionErrorMessage } from './connection-errors';
 import { flashViaJLinkMsdImage, SEGGER_USB_FILTERS } from './segger-jlink';
-import { escalateUsbRecovery } from './usb-recovery';
+import { escalateUsbRecovery, requireUsbReplug } from './usb-recovery';
+import {
+  DAP_RESYNC_TIMEOUT_MS,
+  DAPLINK_IDLE_WAIT_MS,
+  DAPLINK_REOPEN_SETTLE_MS,
+  DAPLINK_REOPEN_TIMEOUT_MS,
+  DaplinkReopenPolicy,
+  UsbTransferWatch,
+  whileAnswering,
+  withDeadline,
+} from './daplink-watch';
 import { disableLibraryUsbChooser } from './chooser-gate';
 import { pauseJacdacExchange, resumeJacdacExchange, stopJacdacExchange } from './jacdac';
 import { forgetExchangeSightings } from './ram-scan';
@@ -176,6 +186,9 @@ export function resumeSerialDataPolling(): void {
 async function restartSerialDataPolling(): Promise<boolean> {
   const c = usbConn;
   if (!c || serialPaused) return false;
+  // A reopen after a USB fault (recoverDaplinkSerial) or a target-reset
+  // bounce is rebuilding polling already.
+  if (daplinkResumeActive) return false;
   for (const h of serialListeners) {
     try { c.removeEventListener('serialdata', h); } catch { /* ignore */ }
   }
@@ -268,6 +281,15 @@ export async function getUsbConnection(): Promise<MicrobitUSBConnection> {
     c.setRequestDeviceExclusionFilters([{ vendorId: 0x1366 }]);
     c.addEventListener('status', (ev) => {
       const mapped = mapStatus(ev.status);
+      // A close-and-reopen after a USB fault (recoverDaplinkSerial) passes
+      // through Disconnected/Connecting for a few hundred ms. The mini stays
+      // connected for everyone downstream: no banner, no daemon, no
+      // program-type re-probe, no reset of the ML stream watch.
+      if (quietBounce && mapped !== 'connected') return;
+      if (mapped === 'connected') {
+        watchUsbTransfers(c.getDevice());
+        if (!quietBounce) reopenPolicy.reset();
+      }
       const dev = c.getDevice();
       const pn = dev?.productName ?? undefined;
       // Hardware version over USB. Unlike BLE — which fingerprints the GATT
@@ -311,7 +333,7 @@ export async function getUsbConnection(): Promise<MicrobitUSBConnection> {
           // A USB-side verdict is definitive — clears any BLE "Mini 1 or 2?" guess.
           versionAmbiguous: cv ? false : s.versionAmbiguous,
           friendlyName: friendly ?? s.friendlyName,
-          connectedAt: mapped === 'connected' ? Date.now() : s.connectedAt,
+          connectedAt: mapped === 'connected' && !quietBounce ? Date.now() : s.connectedAt,
         };
       });
       if (mapped === 'connected') {
@@ -324,6 +346,24 @@ export async function getUsbConnection(): Promise<MicrobitUSBConnection> {
     });
     c.addEventListener('backgrounderror', (ev) => {
       const msg = ev.error.message;
+      // Our own reopen (recoverDaplinkSerial) closes the device under the
+      // polling loop: its cancelled transfer is expected.
+      if (daplinkResumeActive) {
+        appendLog({ direction: 'info', text: `USB background (during reopen): ${msg}` });
+        return;
+      }
+      // A transfer error that ended serial polling (seen on a mini 3 while it
+      // is shaken; the mini keeps sending). The `serialreset` that follows
+      // reopens the device at once rather than through the target-reset path.
+      if (
+        ev.event === 'serialdata'
+        && !isExpectedRebootWindow()
+        && classifyUsbError(ev.error).kind === 'transfer-transient'
+      ) {
+        serialTransferError = true;
+        appendLog({ direction: 'info', text: `USB serial transfer error: ${msg}` });
+        return;
+      }
       // Reboots, pairing-mode entries and DFU triggers all cause expected
       // USB transferOut errors. Log to comms but don't surface a toast —
       // the retry path in `runFlashWithTransferRetry` or the natural
@@ -355,7 +395,16 @@ export async function getUsbConnection(): Promise<MicrobitUSBConnection> {
     // signals via 'serialreset'. Mirror the mini-2 CDC silent resume: bounce
     // the (still-enumerated) connection in place to rebuild SWD + serial with
     // no picker and no user gesture.
-    c.addEventListener('serialreset', () => { void attemptSilentDaplinkResume(c); });
+    c.addEventListener('serialreset', () => {
+      if (daplinkResumeActive) return;
+      if (serialTransferError) {
+        serialTransferError = false;
+        void recoverDaplinkSerial(c, 'a transfer error');
+        return;
+      }
+      void attemptSilentDaplinkResume(c);
+    });
+    startDaplinkWatchdog(c);
     usbConn = c;
     // Wire the rxBuffer line parser through the registry so it gets
     // detached during flash pause along with every other subscriber.
@@ -1037,8 +1086,203 @@ async function recoverUsbAfterFlashReboot(c: MicrobitUSBConnection, name: string
   return false;
 }
 
-// Single-flight guard for the DAPLink target-reset silent resume.
+// Single-flight guard for the DAPLink target-reset silent resume and for the
+// reopen after a USB fault (recoverDaplinkSerial).
 let daplinkResumeActive = false;
+
+// ---- Reopen after a USB fault, replug hint for a hung DAPLink ---------------
+// See daplink-watch.ts for the two faults and the timings.
+
+const transferWatch = new UsbTransferWatch();
+const reopenPolicy = new DaplinkReopenPolicy();
+const watchedDevices = new WeakSet<object>();
+/** Set by backgrounderror, consumed by the `serialreset` right after it. */
+let serialTransferError = false;
+/** While true, the status listener hides upstream's Disconnected/Connecting. */
+let quietBounce = false;
+const DAPLINK_WATCHDOG_MS = 500;
+
+type UsbTransferFn = (...args: unknown[]) => Promise<unknown>;
+
+/**
+ * Wrap the WebUSB device's transfers (once per device) so `transferWatch`
+ * knows what is in flight. Bulk transfers carry CMSIS-DAP v2 (mini 3), control
+ * transfers the HID CMSIS-DAP v1 of older DAPLinks.
+ */
+function watchUsbTransfers(device: USBDevice | undefined): void {
+  if (!device || watchedDevices.has(device)) return;
+  watchedDevices.add(device);
+  const d = device as unknown as Record<string, UsbTransferFn>;
+  for (const name of ['transferIn', 'transferOut', 'controlTransferIn', 'controlTransferOut']) {
+    const orig = d[name];
+    if (typeof orig !== 'function') continue;
+    d[name] = (...args: unknown[]) => {
+      const id = transferWatch.begin(Date.now());
+      return orig.apply(device, args).finally(() => transferWatch.end(id));
+    };
+  }
+}
+
+/**
+ * Every `DAPLINK_WATCHDOG_MS` while connected: a USB transfer pending longer
+ * than `DAP_REPLY_TIMEOUT_MS` means the DAPLink stopped answering. Upstream's
+ * polling loop would wait in it forever, the mini still shown as connected.
+ */
+function startDaplinkWatchdog(c: MicrobitUSBConnection): void {
+  const timer = setInterval(() => {
+    if (usbConn !== c) {
+      clearInterval(timer);
+      return;
+    }
+    if (daplinkResumeActive || c.status !== ConnectionStatus.Connected) return;
+    const s = getState();
+    if (s.flashInProgress || s.flashTransport === 'usb' || s.usbStatus !== 'connected') return;
+    const now = Date.now();
+    if (!transferWatch.isHung(now)) return;
+    appendLog({ direction: 'info', text: `DAPLink has not answered a USB transfer for ${transferWatch.stalledFor(now)} ms` });
+    void recoverDaplinkSerial(c, 'no reply from the DAPLink');
+  }, DAPLINK_WATCHDOG_MS);
+  (timer as { unref?: () => void }).unref?.();
+}
+
+/**
+ * Close and reopen the DAPLink after a USB fault, hidden from the UI, so
+ * serial polling resumes within a few hundred ms. A reopen that fails, or too
+ * many of them, ends in the replug hint.
+ */
+async function recoverDaplinkSerial(c: MicrobitUSBConnection, reason: string): Promise<void> {
+  if (daplinkResumeActive) return;
+  const s = getState();
+  if (s.userDisconnectedUsb || s.flashInProgress || s.flashTransport === 'usb') return;
+  const device = c.getDevice();
+  if (!device || c.status !== ConnectionStatus.Connected) return;
+  if (reopenPolicy.noteFault(Date.now()) === 'replug') {
+    await declareDaplinkHung(c, `${reason}, after repeated reopens`);
+    return;
+  }
+  daplinkResumeActive = true;
+  quietBounce = true;
+  // Keep the other DAP users (Jacdac, Blocks-DAP, IoT loops) off the bus, and
+  // let what they have in flight finish: closing the device under a pending
+  // transfer can leave the DAPLink unanswering until it is replugged. A hung
+  // transfer never finishes; closing is the only way to cancel it.
+  pauseJacdacExchange();
+  pauseBlocksDapExchange();
+  pauseIotExchange();
+  const t0 = Date.now();
+  let ok = false;
+  try {
+    await new Promise((r) => setTimeout(r, DAPLINK_REOPEN_SETTLE_MS));
+    if (!transferWatch.isHung(Date.now())) {
+      while (transferWatch.pendingCount > 0 && Date.now() - t0 < DAPLINK_IDLE_WAIT_MS) {
+        await new Promise((r) => setTimeout(r, 2));
+      }
+    }
+    const result = await whileAnswering(reopenDaplink(c, device), transferWatch, DAPLINK_REOPEN_TIMEOUT_MS);
+    ok = result === true && c.status === ConnectionStatus.Connected;
+  } catch (e) {
+    appendLog({ direction: 'info', text: `DAPLink reopen failed: ${(e as Error).message}` });
+  } finally {
+    quietBounce = false;
+    daplinkResumeActive = false;
+    resumeJacdacExchange();
+    resumeBlocksDapExchange();
+    resumeIotExchange();
+  }
+  reopenPolicy.noteReopenResult(ok);
+  if (ok) {
+    // The new connection's ArmDebug starts without the old SWD session.
+    reinitBlocksDapAfterFlash();
+    reinitIotAfterFlash();
+    appendLog({ direction: 'info', text: `USB serial resumed ${Date.now() - t0} ms after ${reason}` });
+    return;
+  }
+  await declareDaplinkHung(c, `${reason}; reopening did not bring it back`);
+}
+
+/**
+ * Closing the WebUSB device cancels whatever transfer still waits (a hung
+ * transferIn included) and resets its endpoints. Upstream's disconnect then
+ * skips DAP_Disconnect (device not open), and connect() opens it afresh and
+ * restarts serial polling for the registered listeners.
+ */
+async function reopenDaplink(c: MicrobitUSBConnection, device: USBDevice): Promise<true> {
+  try {
+    await device.close();
+  } catch (e) {
+    appendLog({ direction: 'info', text: `DAPLink close before reopen: ${(e as Error).message} (${transferWatch.pendingCount} transfer(s) pending)` });
+  }
+  transferWatch.clear();
+  try { await c.disconnect(); } catch { /* down already */ }
+  await resyncDapResponses(device);
+  await c.connect();
+  return true;
+}
+
+const DAP_INFO = 0x00;
+const DAP_INFO_FIRMWARE_VERSION = 0x04;
+
+/**
+ * Open the device and line requests and responses up again before upstream
+ * reconnects. When the failed transfer had already reached the DAPLink, its
+ * response is still queued there, closing does not drop it, and every later
+ * command would read the previous command's response (upstream: "response
+ * mismatch"). Send DAP_Info and read until its own response arrives. A DAPLink
+ * that answers nothing fails here, within `DAP_RESYNC_TIMEOUT_MS`.
+ * Upstream's own open then finds the device open and the interface claimed.
+ */
+async function resyncDapResponses(device: USBDevice): Promise<void> {
+  if (!device.opened) await device.open();
+  if (device.configuration?.configurationValue !== 1) await device.selectConfiguration(1);
+  const iface = device.configuration?.interfaces.find((i) =>
+    i.alternates[0]?.interfaceClass === 0xff && i.alternates[0].endpoints.length > 0);
+  // CMSIS-DAP v1 (HID, control transfers) has no bulk endpoints to resync.
+  if (!iface) return;
+  const eps = iface.alternates[0].endpoints;
+  const epIn = eps.find((e) => e.direction === 'in');
+  const epOut = eps.find((e) => e.direction === 'out');
+  if (!epIn || !epOut) return;
+  await device.claimInterface(iface.interfaceNumber);
+  const cmd = new Uint8Array(64);
+  cmd[0] = DAP_INFO;
+  cmd[1] = DAP_INFO_FIRMWARE_VERSION;
+  const resync = async (): Promise<number> => {
+    await device.transferOut(epOut.endpointNumber, cmd);
+    // At most one stale response sits in front of ours.
+    for (let stale = 0; stale < 3; stale++) {
+      const r = await device.transferIn(epIn.endpointNumber, 64);
+      if (r.data && r.data.byteLength > 0 && r.data.getUint8(0) === DAP_INFO) return stale;
+    }
+    throw new Error('DAPLink responses out of step');
+  };
+  const result = await withDeadline(resync(), DAP_RESYNC_TIMEOUT_MS);
+  if (result === 'timeout') throw new Error('DAPLink does not answer DAP_Info');
+  if (result > 0) appendLog({ direction: 'info', text: `DAPLink: dropped ${result} stale response(s) before reconnecting` });
+}
+
+/** The DAPLink does not answer: say so and show the replug hint. */
+async function declareDaplinkHung(c: MicrobitUSBConnection, reason: string): Promise<void> {
+  appendLog({ direction: 'error', text: `DAPLink stopped answering over USB (${reason}): replug the Calliope mini` });
+  // Unwind upstream: closing cancels its pending transfer, so its polling loop
+  // and a reconnect still in flight end instead of waiting on a dead DAPLink.
+  // The cancelled polling read's backgrounderror/serialreset are ours to ignore.
+  daplinkResumeActive = true;
+  quietBounce = true;
+  try {
+    try { await c.getDevice()?.close(); } catch { /* gone */ }
+    transferWatch.clear();
+    await withDeadline(c.disconnect(), 1_000);
+  } finally {
+    quietBounce = false;
+    daplinkResumeActive = false;
+  }
+  updateState((st) => ({
+    ...st,
+    usbStatus: 'error',
+    usbError: connectionError('usb-transfer-failed'),
+  }));
+  requireUsbReplug();
+}
 
 /**
  * Silently recover the DAPLink USB connection after a TARGET reset (the mini's
