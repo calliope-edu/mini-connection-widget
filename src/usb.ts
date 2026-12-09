@@ -18,6 +18,7 @@ import {
 } from './state';
 import { appendLog } from './log';
 import { detectCalliopeVersion, downloadHexFile, stripMakeCodeMetadata } from './helpers';
+import { usbFlashDataSource } from './usb-flash-data';
 import { awaitMini2FlashChoice } from './mini2-flash-fallback';
 import { connectJLinkSerial } from './web-serial';
 import { friendlyNameFromDeviceId } from './friendly-name';
@@ -767,9 +768,10 @@ export async function flashCalliopeViaUsb(hex: string, name: string, opts: UsbFl
   });
 
   // Upstream's `FlashDataSource` is `(boardVersion) => Promise<string|Uint8Array>`.
-  // MakeCode's universal hex already targets both V1 and V2, so we ignore
-  // boardVersion and always return the same hex.
-  const dataSource: FlashDataSource = async () => cleanHex;
+  // A Universal Hex is split into the connected board's image here: the
+  // library's partial flash can't parse the Universal Hex record types and
+  // would fail instead of falling back (see usb-flash-data.ts).
+  const dataSource: FlashDataSource = usbFlashDataSource(hex);
   const progress: ProgressCallback = applyFlashProgress;
 
   // Pull every serialdata subscriber off the connection before flashing.

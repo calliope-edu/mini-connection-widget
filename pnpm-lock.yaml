@@ -44,6 +44,9 @@ importers:
       '@microbit/microbit-connection':
         specifier: 1.0.0-beta.1
         version: 1.0.0-beta.1(patch_hash=3a3e1b01d7b3448faecf48d5d65f9a94e8d2261f2c912c26b1b14f4411d84f5d)(@capacitor-community/bluetooth-le@7.3.2(@capacitor/core@7.6.2))(@capacitor/core@7.6.2)(@capacitor/filesystem@7.1.8(@capacitor/core@7.6.2))(@microbit/capacitor-community-nordic-dfu@7.0.0-microbit.4(@capacitor/core@7.6.2))(tslib@2.8.1)
+      '@microbit/microbit-universal-hex':
+        specifier: 0.2.2
+        version: 0.2.2(tslib@2.8.1)
       svelte:
         specifier: ^5.41.0
         version: 5.55.7
