@@ -251,8 +251,18 @@ setUsbPickerAllDevices(true)                   // dev escape hatch: drop USB pic
 ### Labels
 
 Every visible string in the Svelte UI is a key of `ConnectLabels`; German is
-the default (`DEFAULT_LABELS`). Set the labels once, app-wide, and they reach
-every component — the singletons above included:
+the default (`DEFAULT_LABELS`), and the widget ships a complete English set
+(`EN_LABELS`). Set the labels once, app-wide, and they reach every component —
+the singletons above included. A host in German or English only picks one of
+the two:
+
+```ts
+import { DEFAULT_LABELS, EN_LABELS, setConnectLabels } from '@calliope-edu/mini-connection-widget';
+
+setConnectLabels(locale === 'en' ? EN_LABELS : DEFAULT_LABELS);
+```
+
+A host with other languages, or its own wording, passes its own texts:
 
 ```ts
 import { setConnectLabels } from '@calliope-edu/mini-connection-widget';
@@ -288,8 +298,8 @@ onLocaleChange(applyConnectLabels);
   `labels` prop (`Partial<ConnectLabels>`); it wins over the registry for that
   instance.
 
-The full key list with the German defaults is `src/ui/labels.ts`; a complete
-English set lives in `test/labels-en.ts`.
+The full key list with the German defaults is `src/ui/labels.ts`, the English
+set `src/ui/labels-en.ts`.
 
 - **Connection errors.** `calliopeState.usbError` / `bleError` carry a
   `ConnectionError` — a `code` (`'usb-device-in-use'`, `'ble-failed'`, …), not

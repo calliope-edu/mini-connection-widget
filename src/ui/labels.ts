@@ -397,14 +397,14 @@ export const DEFAULT_LABELS: ConnectLabels = {
   bannerConnectUsb: 'USB verbinden',
   bannerConnectBle: 'Bluetooth verbinden',
 
-  choiceTitle: 'Programm übertragen',
+  choiceTitle: 'Wie möchtest du dein Programm übertragen?',
   choiceText: ({ fileName }) =>
     `Der Calliope ist gerade nicht verbunden. Wähle, wie ${fileName} aufs Gerät kommen soll.`,
-  choiceBle: 'Per Bluetooth',
-  choiceBleDetail: 'Drahtlos — Calliope muss eingeschaltet und in Reichweite sein.',
-  choiceUsb: 'Per USB-Kabel',
-  choiceUsbDetail: 'Zuverlässig, funktioniert immer. Kabel an Calliope und Rechner anschließen.',
-  choiceDownloadDetail: '.hex-Datei speichern und manuell auf den Calliope kopieren.',
+  choiceBle: 'Bluetooth',
+  choiceBleDetail: 'Calliope mini einschalten und in Reichweite halten.',
+  choiceUsb: 'USB-Kabel',
+  choiceUsbDetail: 'Calliope mini per USB-Kabel mit dem Computer verbinden.',
+  choiceDownloadDetail: '.hex-Datei speichern und manuell auf den Calliope mini kopieren.',
 
   usbPlugTitle: 'Calliope per USB anschließen',
   usbPlugStep1: 'USB-Kabel mit dem Calliope verbinden.',

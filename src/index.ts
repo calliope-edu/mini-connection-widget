@@ -268,8 +268,9 @@ export { extractFriendlyName, friendlyNameToPattern, patternToFriendlyName, frie
 // download+drag hint (a `ConnectionError`, worded through the labels). Full WebUSB J-Link routing stays in segger-jlink.ts.
 export { SEGGER_JLINK_VENDOR_ID, usbHintForVendorId } from './connection-errors';
 export type { ConnectionError, ConnectionErrorCode } from './connection-errors';
-// UI labels (German defaults). `setConnectLabels` reaches every component in
-// src/ui, the host-mounted banner and modals included — see README "Labels".
+// UI labels (German defaults, `EN_LABELS` the complete English set).
+// `setConnectLabels` reaches every component in src/ui, the host-mounted
+// banner and modals included — see README "Labels".
 export {
   DEFAULT_LABELS,
   mergeLabels,
@@ -279,6 +280,7 @@ export {
   CONNECTION_ERROR_LABELS,
   connectionErrorText,
 } from './ui/labels';
+export { EN_LABELS } from './ui/labels-en';
 export type { ConnectLabels, LabelPart } from './ui/labels';
 
 // ---- Native-proxy bridge --------------------------------------------------
