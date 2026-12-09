@@ -1223,13 +1223,14 @@ const DAP_INFO = 0x00;
 const DAP_INFO_FIRMWARE_VERSION = 0x04;
 
 /**
- * Open the device and line requests and responses up again before upstream
- * reconnects. When the failed transfer had already reached the DAPLink, its
- * response is still queued there, closing does not drop it, and every later
- * command would read the previous command's response (upstream: "response
- * mismatch"). Send DAP_Info and read until its own response arrives. A DAPLink
- * that answers nothing fails here, within `DAP_RESYNC_TIMEOUT_MS`.
- * Upstream's own open then finds the device open and the interface claimed.
+ * Open the device and check that the DAPLink answers before upstream
+ * reconnects: one DAP_Info round trip, which must come back within
+ * `DAP_RESYNC_TIMEOUT_MS` (upstream's reconnect would wait 10 s). When the
+ * failed transfer had already reached the DAPLink, its response is still
+ * queued there (closing does not drop it), so read past it to our own;
+ * upstream's connect drains such stale responses too, this only spares it
+ * the work. Upstream's open then finds the device open and the interface
+ * claimed.
  */
 async function resyncDapResponses(device: USBDevice): Promise<void> {
   if (!device.opened) await device.open();
