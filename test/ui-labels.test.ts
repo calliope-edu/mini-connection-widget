@@ -28,7 +28,7 @@ import BleOfflineModal from '../src/ui/BleOfflineModal.svelte';
 import Mini2FlashFallbackModal from '../src/ui/Mini2FlashFallbackModal.svelte';
 import Mini12VersionModal from '../src/ui/Mini12VersionModal.svelte';
 import ConnectionPanel from '../src/ui/ConnectionPanel.svelte';
-import { EN_LABELS } from './labels-en.ts';
+import { EN_LABELS } from '../src/ui/labels-en.ts';
 
 afterEach(() => setConnectLabels());
 
@@ -107,8 +107,8 @@ test('ConnectionChoiceModal shows the English set, file name bold', () => {
   const out = text(ConnectionChoiceModal);
   shows(
     out,
-    ['Transfer program', 'The Calliope is not connected right now', 'Via Bluetooth', 'Via USB cable', 'Download as a file', 'Cancel'],
-    ['Programm übertragen', 'Per Bluetooth', 'Per USB-Kabel', 'Als Datei herunterladen', 'Abbrechen'],
+    ['How would you like to transfer your program?', 'The Calliope is not connected right now', 'Bluetooth', 'USB cable', 'Download as a file', 'Cancel'],
+    ['Wie möchtest du dein Programm übertragen?', 'USB-Kabel', 'Als Datei herunterladen', 'Abbrechen'],
   );
   assert.match(html(ConnectionChoiceModal), /<strong>blink\.hex<\/strong> gets onto the device/);
   assert.match(html(ConnectionChoiceModal), /aria-label="Close"/);

@@ -1,10 +1,11 @@
 /**
- * A complete English label set — the fixture for `ui-labels.test.ts`. Typed as
- * the full `ConnectLabels`, so a key added without a translation here fails
- * the type check, and it doubles as a starting point for a host's own
- * English strings.
+ * The complete English label set, for hosts that run in English:
+ * `setConnectLabels(EN_LABELS)`, and `setConnectLabels(DEFAULT_LABELS)` (or no
+ * argument) to go back to German. Typed as the full `ConnectLabels`, so a key
+ * added without an English text here fails the type check. Also the fixture
+ * for `ui-labels.test.ts`.
  */
-import type { ConnectLabels } from '../src/ui/labels.ts';
+import type { ConnectLabels } from './labels';
 
 export const EN_LABELS: ConnectLabels = {
   close: 'Close',
@@ -70,6 +71,7 @@ export const EN_LABELS: ConnectLabels = {
   connectedSince: 'Connected for',
   program: 'Program',
   programBlocks: 'Blocks runtime',
+  programMlData: 'AI training data program',
   runtimeVersion: 'Blocks version',
   outdated: 'outdated',
 
@@ -140,14 +142,14 @@ export const EN_LABELS: ConnectLabels = {
   bannerConnectUsb: 'Connect USB',
   bannerConnectBle: 'Connect Bluetooth',
 
-  choiceTitle: 'Transfer program',
+  choiceTitle: 'How would you like to transfer your program?',
   choiceText: ({ fileName }) =>
     `The Calliope is not connected right now. Choose how ${fileName} gets onto the device.`,
-  choiceBle: 'Via Bluetooth',
-  choiceBleDetail: 'Wireless — the Calliope has to be switched on and in range.',
-  choiceUsb: 'Via USB cable',
-  choiceUsbDetail: 'Reliable, always works. Connect the cable to the Calliope and the computer.',
-  choiceDownloadDetail: 'Save the .hex file and copy it onto the Calliope yourself.',
+  choiceBle: 'Bluetooth',
+  choiceBleDetail: 'Switch on the Calliope mini and keep it within range.',
+  choiceUsb: 'USB cable',
+  choiceUsbDetail: 'Connect the Calliope mini to the computer with a USB cable.',
+  choiceDownloadDetail: 'Save the .hex file and copy it to the Calliope mini manually.',
 
   usbPlugTitle: 'Connect the Calliope by USB',
   usbPlugStep1: 'Connect the USB cable to the Calliope.',
