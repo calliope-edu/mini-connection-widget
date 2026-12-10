@@ -75,7 +75,7 @@ local checkout (`link:`), or a vendored copy. With pnpm:
 ### calliope-ui (the UI's look)
 
 Every Svelte component here (`ConnectButton`, `ConnectionPanel`, the banner,
-the six modals, `CommsPanel`, `MakeCodeToolbar`, `MakeCodeShareModal`) is
+the six modals, `CommsPanel`) is
 built from [calliope-ui](https://github.com/calliope-edu/calliope-ui)
 (`@calliope-edu/ui`): `Dialog`, `ChoiceList`, `Button`, `Popover`,
 `StatusDot`, `ProgressBar`, `Tabs`, `Icon`, and colours only through its
@@ -321,31 +321,45 @@ words itself.
 
 ## MakeCode host (`/makecode` subpath)
 
-Everything needed to embed `makecode.calliope.cc` as a `controller=2` iframe and
-wire it to the connected mini. It lives behind a subpath so the main entry stays
-free of the `@microbit/makecode-embed` peer dependency — apps that don't embed
-MakeCode never pull it in.
+The connection side of embedding `makecode.calliope.cc` as a `controller=2`
+iframe: its URL and the bridges to the connected mini. It lives behind a subpath
+so the main entry stays free of the `@microbit/makecode-embed` peer dependency —
+apps that don't embed MakeCode never pull it in.
+
+The frame driver, the toolbar and the share dialog live in calliope-ui
+(`@calliope-edu/ui/makecode`: `createMakeCodeDriver`, `MakeCodeToolbar`,
+`MakeCodeShareModal`, `MakeCodeLabels`), one source for Campus and Teachable.
+The driver knows no connection; hand it the widget's flash and file download:
+
+```ts
+import { createMakeCodeDriver } from '@calliope-edu/ui/makecode';
+import { flashCalliope, downloadHexFile } from '@calliope-edu/mini-connection-widget';
+
+createMakeCodeDriver({
+  iframe,
+  controllerId: 'CalliopeTeachable',
+  initialProjects,
+  onWorkspaceSave,
+  onDownload: ({ hex, name }) => void flashCalliope(hex, name),
+  onSave: ({ hex, name }) => downloadHexFile(hex, name),
+});
+```
 
 ```ts
 import {
-  createMakeCodeDriver,
   makeCodeIframeUrl,
   makeCodeEditorOrigin,
   createSerialMonitorBridge,
   JacdacHost,
-  MakeCodeToolbar,
-  MakeCodeShareModal,
 } from '@calliope-edu/mini-connection-widget/makecode';
 ```
 
 | Module | What it covers |
 |---|---|
-| `driver` | `MakeCodeFrameDriver` lifecycle. Compiled hexes route to `flashCalliope` (Download) and `downloadHexFile` ("Download as file") unless the host overrides them. |
 | `iframe-url` | The editor URL, including the `parentOrigin` param that puts the host in pxt's `_allowedOrigins` — without it the editor silently drops every `messagepacket` the host posts. |
 | `project` | Pure pxt.json helpers: Calliope headers, extension list/remove, `v1`/`v2`/`v3` board revision, structural validation. |
 | `serial-bridge` | Device serial → the editor's serial monitor, as the same `{type:'serial'}` message pxt's own reader posts. Declares `setSerialConsumer` so a flash-only mini 2 gets the widget's serial offer, and pauses while the Blocks LIVE runtime owns the link. |
 | `jacdac-host` | Jacdac frames between the device and pxt's Jacdac message simulator. |
-| `ui/` | `MakeCodeToolbar` + `MakeCodeShareModal`, built from calliope-ui and translated through `MakeCodeLabels`. The toolbar follows the surrounding theme; `theme="light"` / `"dark"` pins it. Its switch and buttons use calliope-ui's bar variants, which stand off the bar: white on grey, grey on white, black on dark grey, dark grey on black (`surface="subtle"`, the default, or `"default"` picks the bar's surface). `modeSwitch="pill"` / `"frame"` and `buttons="outline"` give the other looks. (The `--mkc-*` custom properties are gone, and so is the old `Popover` / `closeAllPopovers` export.) |
 
 The host still owns program storage, workspace-sync policy and program
 switching — those differ per app and deliberately stay in the app.
