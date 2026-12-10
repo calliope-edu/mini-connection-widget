@@ -9,6 +9,7 @@
 import { execSync } from 'node:child_process';
 import { defineConfig, type Plugin } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { unwrapLayers } from './src/bundle/unwrap-layers';
 
 /**
  * Moves the stylesheets Vite extracts (calliope-ui's plain .css files, the
@@ -24,7 +25,7 @@ function inlineCss(): Plugin {
       let css = '';
       for (const [name, asset] of Object.entries(bundle)) {
         if (asset.type === 'asset' && name.endsWith('.css')) {
-          css += String(asset.source);
+          css += unwrapLayers(String(asset.source));
           delete bundle[name];
         }
       }
@@ -53,6 +54,7 @@ export default defineConfig({
     svelte({
       // Component styles travel inside the script, so the bundle is one file.
       compilerOptions: { css: 'injected' },
+      preprocess: { style: ({ content }) => ({ code: unwrapLayers(content) }) },
     }),
     inlineCss(),
   ],
