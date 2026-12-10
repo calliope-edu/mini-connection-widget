@@ -398,8 +398,8 @@ export const DEFAULT_LABELS: ConnectLabels = {
   bannerConnectBle: 'Bluetooth verbinden',
 
   choiceTitle: 'Wie möchtest du dein Programm übertragen?',
-  choiceText: ({ fileName }) =>
-    `Der Calliope ist gerade nicht verbunden. Wähle, wie ${fileName} aufs Gerät kommen soll.`,
+  choiceText: () =>
+    'Dein Calliope mini ist gerade nicht verbunden. Wähle aus, wie du dein Programm übertragen möchtest.',
   choiceBle: 'Bluetooth',
   choiceBleDetail: 'Calliope mini einschalten und in Reichweite halten.',
   choiceUsb: 'USB-Kabel',
