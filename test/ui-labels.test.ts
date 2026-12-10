@@ -28,7 +28,7 @@ import BleOfflineModal from '../src/ui/BleOfflineModal.svelte';
 import Mini2FlashFallbackModal from '../src/ui/Mini2FlashFallbackModal.svelte';
 import Mini12VersionModal from '../src/ui/Mini12VersionModal.svelte';
 import ConnectionPanel from '../src/ui/ConnectionPanel.svelte';
-import { EN_LABELS } from './labels-en.ts';
+import { EN_LABELS } from '../src/ui/labels-en.ts';
 
 afterEach(() => setConnectLabels());
 

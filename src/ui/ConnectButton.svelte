@@ -62,6 +62,8 @@
     labels?: Partial<ConnectLabels>;
     /** Expose the pin / drag floating window + comms log (off by default). */
     advanced?: boolean;
+    /** Whether the panel is open; bind it to open the panel from outside. */
+    open?: boolean;
   };
 
   let {
@@ -70,6 +72,7 @@
     panelTheme = 'dark',
     labels: labelsProp,
     advanced = false,
+    open = $bindable(false),
   }: Props = $props();
   const labels = $derived(mergeLabels(labelsProp, $connectLabels));
   const dataTheme = $derived.by(() => {
@@ -100,7 +103,6 @@
   // panel is currently visible. When pinned, the pill click toggles the
   // floating window; when unpinned, it toggles the dropdown popover.
 
-  let open = $state(false);
   let pinned = $state(false);
   // The floating window only exists in advanced mode — when `advanced` is
   // off we always fall back to the dropdown, regardless of the persisted

@@ -1,0 +1,59 @@
+name: connection-widget-bundle
+description: >
+  Builds the connection widget's prebuilt script (dist/bundle/connection-widget.js and its source map,
+  see src/bundle/index.ts) at a given ref of this repository and copies it into
+  an editor's build output, for editors that serve the widget next to themselves
+  (the Blocks editor, the MicroPython editor). Built in the widget's own pnpm
+  install, so its patched @microbit/microbit-connection is the one inside.
+
+  Usage in an editor's build workflow:
+
+    - uses: calliope-edu/mini-connection-widget/.github/actions/bundle@master
+      id: widget
+      with:
+        ref: master                    # a branch, tag or commit of the widget
+        path: build/connection-widget  # where connection-widget.js goes
+
+  Outputs `commit` (the widget commit built) for the editor's BUILD.json.
+
+inputs:
+  ref:
+    description: Branch, tag or commit of calliope-edu/mini-connection-widget to build.
+    required: false
+    default: master
+  path:
+    description: Directory the bundle is copied into (created if missing).
+    required: true
+
+outputs:
+  commit:
+    description: The widget commit the bundle was built from.
+    value: ${{ steps.build.outputs.commit }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v4
+      with:
+        repository: calliope-edu/mini-connection-widget
+        ref: ${{ inputs.ref }}
+        path: .connection-widget-src
+    - uses: pnpm/action-setup@v4
+      with:
+        package_json_file: .connection-widget-src/package.json
+    - id: build
+      shell: bash
+      env:
+        OUT: ${{ inputs.path }}
+      run: |
+        set -euo pipefail
+        cd .connection-widget-src
+        commit=$(git rev-parse HEAD)
+        pnpm install --frozen-lockfile
+        WIDGET_COMMIT="$commit" pnpm build:bundle
+        cd ..
+        mkdir -p "$OUT"
+        cp .connection-widget-src/dist/bundle/connection-widget.js* "$OUT/"
+        echo "commit=$commit" >> "$GITHUB_OUTPUT"
+        echo "Connection widget bundle from ${commit:0:7} in $OUT" >> "$GITHUB_STEP_SUMMARY"
+        rm -rf .connection-widget-src
