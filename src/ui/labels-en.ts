@@ -143,8 +143,8 @@ export const EN_LABELS: ConnectLabels = {
   bannerConnectBle: 'Connect Bluetooth',
 
   choiceTitle: 'How would you like to transfer your program?',
-  choiceText: ({ fileName }) =>
-    `The Calliope is not connected right now. Choose how ${fileName} gets onto the device.`,
+  choiceText: () =>
+    'Your Calliope mini is not connected right now. Choose how you would like to transfer your program.',
   choiceBle: 'Bluetooth',
   choiceBleDetail: 'Switch on the Calliope mini and keep it within range.',
   choiceUsb: 'USB cable',
