@@ -45,6 +45,7 @@
     "@capacitor/filesystem": "^7.1.6",
     "@microbit/capacitor-community-nordic-dfu": "v7.0.0-microbit.4",
     "@microbit/microbit-connection": "1.0.0-beta.1",
+    "@microbit/microbit-universal-hex": "0.2.2",
     "svelte": "^5.41.0",
     "svelte-check": "^4.7.7",
     "typescript": "^5.6.0"
