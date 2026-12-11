@@ -1,10 +1,10 @@
 /**
- * A complete English label set — the fixture for `ui-labels.test.ts`. Typed as
- * the full `ConnectLabels`, so a key added without a translation here fails
- * the type check, and it doubles as a starting point for a host's own
- * English strings.
+ * The widget's texts in English (the defaults in labels.ts are German), for
+ * hosts in English: `setConnectLabels(EN_LABELS)`. Typed as the full
+ * `ConnectLabels`, so a key added without a translation here fails the type
+ * check; the label tests use it as their fixture.
  */
-import type { ConnectLabels } from '../src/ui/labels.ts';
+import type { ConnectLabels } from './labels';
 
 export const EN_LABELS: ConnectLabels = {
   close: 'Close',
@@ -70,6 +70,7 @@ export const EN_LABELS: ConnectLabels = {
   connectedSince: 'Connected for',
   program: 'Program',
   programBlocks: 'Blocks runtime',
+  programMlData: 'AI training data program',
   runtimeVersion: 'Blocks version',
   outdated: 'outdated',
 

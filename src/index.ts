@@ -280,6 +280,8 @@ export {
   connectionErrorText,
 } from './ui/labels';
 export type { ConnectLabels, LabelPart } from './ui/labels';
+// The same texts in English, for hosts in English: `setConnectLabels(EN_LABELS)`.
+export { EN_LABELS } from './ui/labels-en';
 
 // ---- Native-proxy bridge --------------------------------------------------
 // Detection + GATT/serial proxy helpers for iOS/Android hosts that inject
