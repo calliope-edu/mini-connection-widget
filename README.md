@@ -209,9 +209,9 @@ doesn't render is a flow that dead-ends. Mount all of them once, app-wide:
 | `UsbPlugRequestModal` | The "plug in the cable" prompt never appears. |
 | `BleOfflineModal` | No Triple Reset guidance when BLE can't be reached. |
 
-A host is free to render its own component off the same store instead — campus
-substitutes its own `ConnectionChoiceModal` so the card matches its other
-modals. What isn't optional is that *something* resolves each request.
+A host may render its own component off the same store instead of one of
+these — a dialog in its own design, say. What isn't optional is that
+*something* resolves each request.
 
 **Banner placement.** By default the banner is a fixed top-centre toast on
 calliope-ui's overlay layer (`--cui-z-index-overlay`: above the page header,
