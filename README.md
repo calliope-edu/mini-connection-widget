@@ -371,6 +371,52 @@ simulator frames (upstream drops them: `case 'serial': break`). The Calliope
 target additionally needs `SerialState.receiveData` to actually buffer the
 payload and raise `MICROBIT_SERIAL_EVT_DELIM_MATCH`.
 
+## Editor hosts (`/host` subpath)
+
+The host side of the editors' device protocols: what a page does for an
+editor whose device library is a puppet of its host. Moved here from
+calliope-campus, behaviour unchanged.
+
+```ts
+import {
+  CalliopeRemoteHost,     // calliope.read/write/subscribe for Blocks (and Snap!)
+  CalliopeHostSignals,    // setActive / rehandshake / onConnect / rearmInputs
+  BlocksRuntimeBanner,    // "transfer the Blocks program", outdated, mini 2 hints
+  startBlocksInPageHost,  // all three for the Blocks editor in the same page
+  pythonBoardId,          // the MicroPython board id for the detected mini
+  setHostLogger,
+} from '@calliope-edu/mini-connection-widget/host';
+```
+
+`CalliopeRemoteHost` answers an iframe (`{ iframe, origin }`, as Campus uses
+it) or any target (`{ post }`). `BlocksRuntimeBanner` is Campus's
+`BlocksBannerSource` as a plain class, with German and English texts
+(`BLOCKS_BANNER_LABELS_DE` / `_EN`).
+
+## Prebuilt widget (`pnpm build:bundle`)
+
+For editors that are not Svelte apps on their own address (the Blocks editor
+in scratch-gui, the MicroPython editor): `pnpm build:bundle` writes
+`dist/bundle/connection-widget.js`, one script with Svelte, calliope-ui and the
+patched microbit-connection inside and its styles injected by itself
+(calliope-ui's `--cui-` tokens and the components' scoped styles; nothing
+that restyles the page). It defines `window.CalliopeConnectionWidget`
+(`src/bundle/index.ts`):
+
+```js
+const w = window.CalliopeConnectionWidget;
+const widget = w.mount({ language: 'de' });       // button (top right), banner, dialogs, toasts
+w.startBlocksHost({ loadRuntimeHex });              // Blocks: answers scratch-vm's CalliopeRemote in this page
+await w.flash(hex, 'main', { programHasBle: false }); // MicroPython: transfer a program
+w.onSerialData(chunk => …); w.sendSerialData('…');
+widget.openPanel();                                 // the editor's own connection button
+```
+
+Editors load it only when they run on their own; inside Campus the page around
+them has the widget. Their build workflows get it from the composite action
+`.github/actions/bundle` (`with: { ref, path }`, output `commit`), which
+builds it in this repository's own install.
+
 ## Patches
 
 A single `pnpm patch` on top of `@microbit/microbit-connection` carries four
@@ -474,7 +520,7 @@ checks pass with it.
 
 1. **Web component widget** — Svelte-built `<calliope-mini-connection>`
    element so any framework can mount the status panel without owning
-   Svelte.
+   Svelte. (The prebuilt widget above covers the editors for now.)
 2. **Capacitor mobile shells** — ship as iOS/Android apps. Native-bonded
    BLE handles the "macOS can't see Calliope in pairing mode" and "stale
    OS bond after USB flash" pain points the web version works around.
