@@ -140,6 +140,8 @@ export interface BlocksBannerOptions {
   allowMini1?: () => boolean;
   /** Shows an error the user should see (a failed transfer). */
   onError?: (message: string) => void;
+  /** Whether the Blocks editor is shown from the start (default true); see `setActive`. */
+  active?: boolean;
 }
 
 type DetectState =
@@ -193,12 +195,13 @@ export class BlocksRuntimeBanner {
   constructor(opts: BlocksBannerOptions) {
     this.opts = opts;
     this.labels = opts.labels ?? BLOCKS_BANNER_LABELS_DE;
+    this.active = opts.active ?? true;
+    setTransferProgram('blocks', this.active ? { run: () => this.flashBlocks() } : null);
+    setConnectionUiActive(this.active);
     this.unsubscribe = calliopeState.subscribe((s) => {
       this.state = s;
       this.update();
     });
-    setTransferProgram('blocks', { run: () => this.flashBlocks() });
-    setConnectionUiActive(true);
   }
 
   /** Whether the Blocks editor is the one shown. */
@@ -535,6 +538,14 @@ export class BlocksRuntimeBanner {
     } finally {
       this.probing = false;
       this.update();
+      // Keep probing while the mini stays connected and the editor shown, as
+      // Campus's BlocksBannerSource did (its effect re-ran whenever a probe
+      // ended): a probe that missed is corrected by the next one, so a
+      // concluded "no Blocks program" does not stick once the program answers,
+      // and an outdated runtime shows as soon as its version is read.
+      if (!this.disposed && this.anyConnected && this.active && !this.flashing) {
+        void this.probe();
+      }
     }
   }
 }
