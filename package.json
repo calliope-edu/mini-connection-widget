@@ -14,6 +14,10 @@
       "types": "./src/index.ts",
       "import": "./src/index.ts"
     },
+    "./host": {
+      "types": "./src/host/index.ts",
+      "import": "./src/host/index.ts"
+    },
     "./makecode": {
       "types": "./src/makecode/index.ts",
       "import": "./src/makecode/index.ts"
@@ -25,7 +29,8 @@
   ],
   "scripts": {
     "test": "node --experimental-transform-types --import ./test/register-hooks.mjs --test test/*.test.ts scripts/*.test.ts",
-    "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings"
+    "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
+    "build:bundle": "vite build --config vite.bundle.config.ts"
   },
   "peerDependencies": {
     "@calliope-edu/ui": ">=0.1.0 <1.0.0",
@@ -45,9 +50,11 @@
     "@capacitor/filesystem": "^7.1.6",
     "@microbit/capacitor-community-nordic-dfu": "v7.0.0-microbit.4",
     "@microbit/microbit-connection": "1.0.0-beta.1",
+    "@sveltejs/vite-plugin-svelte": "^6.2.4",
     "svelte": "^5.41.0",
     "svelte-check": "^4.7.7",
-    "typescript": "^5.6.0"
+    "typescript": "^5.6.0",
+    "vite": "^7.3.8"
   },
   "publishConfig": {
     "access": "public"
