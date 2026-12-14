@@ -638,6 +638,20 @@ async function flashJLinkDevice(device: any, hex: string, name: string): Promise
   // The picked/held device is live — reflect the flash link so the mini 2
   // reads as connected even when the CDC serial was never added.
   setJlinkUsbConnected();
+  // Reduce a Universal Hex to its nRF51 image once, up front: a hex without
+  // one fails the same way on every attempt, so it gets no retry and no
+  // retry/download modal. The image is also what the modal's download saves:
+  // the MINI drive is served by the same J-Link OB firmware, so drag & drop
+  // of a Universal Hex runs into the same limit on old firmware.
+  let image: string;
+  try {
+    image = jlinkHexImage(hex);
+  } catch (err) {
+    const msg = (err as Error)?.message ?? String(err);
+    appendLog({ direction: 'error', text: `J-Link flash: ${msg}` });
+    updateState((s) => ({ ...s, usbError: connectionErrorMessage('usb', msg) }));
+    return 'aborted';
+  }
   const enterFlashState = () => updateState((s) => ({
     ...s,
     flashTransport: 'usb',
@@ -659,7 +673,7 @@ async function flashJLinkDevice(device: any, hex: string, name: string): Promise
   for (;;) {
     try {
       attempts++;
-      await flashViaJLinkMsdImage(device, jlinkHexImage(hex), {
+      await flashViaJLinkMsdImage(device, image, {
         onProgress: (f) => updateState((s) => ({ ...s, flashProgress: Math.round(f * 100) })),
         onLog: (line) => appendLog({ direction: 'info', text: `jlink: ${line}` }),
       });
@@ -687,7 +701,7 @@ async function flashJLinkDevice(device: any, hex: string, name: string): Promise
         continue;
       }
       if (choice === 'download') {
-        downloadHexFile(hex, name);
+        downloadHexFile(image, name);
         return 'aborted';
       }
       updateState((s) => ({ ...s, usbError: connectionError('usb-mini2-jlink') }));
