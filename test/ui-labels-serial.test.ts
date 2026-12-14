@@ -10,7 +10,7 @@ import { setConnectLabels } from '../src/ui/labels.ts';
 import { updateState } from '../src/state.ts';
 import { setSerialConsumer } from '../src/mini2-serial.ts';
 import Mini2SerialOfferModal from '../src/ui/Mini2SerialOfferModal.svelte';
-import { EN_LABELS } from './labels-en.ts';
+import { EN_LABELS } from '../src/ui/labels-en.ts';
 
 test('Mini2SerialOfferModal shows the English set', () => {
   setConnectLabels(EN_LABELS);

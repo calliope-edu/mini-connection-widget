@@ -5,6 +5,7 @@ import {
   ML_CHANNEL,
   ML_MAX_REOPENS,
   ML_STALL_MS,
+  MlMotionSeqWatch,
   MlStreamWatch,
   isMlChannel,
   parseMlButton,
@@ -138,4 +139,20 @@ test('a frame after a reopen keeps the program running', () => {
     if (a) actions.push(a);
   }
   assert.deepEqual(actions, [...Array(ML_MAX_REOPENS).fill('reopen'), 'lost']);
+});
+
+test('MlMotionSeqWatch: reports lost samples with the silence before them', () => {
+  const w = new MlMotionSeqWatch();
+  assert.equal(w.note(250, 0), null);
+  assert.equal(w.note(251, 20), null);
+  // 252..254 lost, across nothing special.
+  assert.deepEqual(w.note(255, 100), { lost: 3, silentMs: 80 });
+  // Wrap without loss.
+  assert.equal(w.note(0, 120), null);
+  // Wrap with loss: 1..9 lost.
+  assert.deepEqual(w.note(10, 320), { lost: 9, silentMs: 200 });
+  // A jump of 128 or more is not counted (cannot be told from a reboot).
+  assert.equal(w.note(200, 340), null);
+  w.reset();
+  assert.equal(w.note(5, 400), null);
 });

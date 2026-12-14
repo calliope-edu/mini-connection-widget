@@ -189,3 +189,40 @@ export class MlStreamWatch {
     return this.info;
   }
 }
+
+// ---- Sample loss ------------------------------------------------------------
+
+export interface MlMotionGap {
+  /** MOTION samples missing between this one and the one before. */
+  lost: number;
+  /** Time since the previous MOTION frame arrived. */
+  silentMs: number;
+}
+
+/**
+ * Counts MOTION samples lost on a link from their uint8 sequence numbers, for
+ * the log: how much a USB fault (or a slow host) cost. A gap of 128 or more
+ * cannot be told from a wrap and is not reported as a loss.
+ */
+export class MlMotionSeqWatch {
+  private lastSeq = -1;
+  private lastAt = 0;
+
+  /** Note one sample; returns the gap before it when samples were lost. */
+  note(seq: number, now: number): MlMotionGap | null {
+    const prev = this.lastSeq;
+    const prevAt = this.lastAt;
+    this.lastSeq = seq & 0xff;
+    this.lastAt = now;
+    if (prev < 0) return null;
+    const lost = (this.lastSeq - prev - 1 + 256) % 256;
+    if (lost === 0 || lost >= 128) return null;
+    return { lost, silentMs: now - prevAt };
+  }
+
+  /** Forget the last sample (the link or the program changed). */
+  reset(): void {
+    this.lastSeq = -1;
+    this.lastAt = 0;
+  }
+}

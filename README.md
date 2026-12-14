@@ -75,7 +75,7 @@ local checkout (`link:`), or a vendored copy. With pnpm:
 ### calliope-ui (the UI's look)
 
 Every Svelte component here (`ConnectButton`, `ConnectionPanel`, the banner,
-the six modals, `CommsPanel`, `MakeCodeToolbar`, `MakeCodeShareModal`) is
+the six modals, `CommsPanel`) is
 built from [calliope-ui](https://github.com/calliope-edu/calliope-ui)
 (`@calliope-edu/ui`): `Dialog`, `ChoiceList`, `Button`, `Popover`,
 `StatusDot`, `ProgressBar`, `Tabs`, `Icon`, and colours only through its
@@ -209,9 +209,9 @@ doesn't render is a flow that dead-ends. Mount all of them once, app-wide:
 | `UsbPlugRequestModal` | The "plug in the cable" prompt never appears. |
 | `BleOfflineModal` | No Triple Reset guidance when BLE can't be reached. |
 
-A host is free to render its own component off the same store instead — campus
-substitutes its own `ConnectionChoiceModal` so the card matches its other
-modals. What isn't optional is that *something* resolves each request.
+A host may render its own component off the same store instead of one of
+these — a dialog in its own design, say. What isn't optional is that
+*something* resolves each request.
 
 **Banner placement.** By default the banner is a fixed top-centre toast on
 calliope-ui's overlay layer (`--cui-z-index-overlay`: above the page header,
@@ -251,8 +251,18 @@ setUsbPickerAllDevices(true)                   // dev escape hatch: drop USB pic
 ### Labels
 
 Every visible string in the Svelte UI is a key of `ConnectLabels`; German is
-the default (`DEFAULT_LABELS`). Set the labels once, app-wide, and they reach
-every component — the singletons above included:
+the default (`DEFAULT_LABELS`), and the widget ships a complete English set
+(`EN_LABELS`). Set the labels once, app-wide, and they reach every component —
+the singletons above included. A host in German or English only picks one of
+the two:
+
+```ts
+import { DEFAULT_LABELS, EN_LABELS, setConnectLabels } from '@calliope-edu/mini-connection-widget';
+
+setConnectLabels(locale === 'en' ? EN_LABELS : DEFAULT_LABELS);
+```
+
+A host with other languages, or its own wording, passes its own texts:
 
 ```ts
 import { setConnectLabels } from '@calliope-edu/mini-connection-widget';
@@ -288,8 +298,8 @@ onLocaleChange(applyConnectLabels);
   `labels` prop (`Partial<ConnectLabels>`); it wins over the registry for that
   instance.
 
-The full key list with the German defaults is `src/ui/labels.ts`; a complete
-English set lives in `test/labels-en.ts`.
+The full key list with the German defaults is `src/ui/labels.ts`, the English
+set `src/ui/labels-en.ts`.
 
 - **Connection errors.** `calliopeState.usbError` / `bleError` carry a
   `ConnectionError` — a `code` (`'usb-device-in-use'`, `'ble-failed'`, …), not
@@ -311,31 +321,45 @@ words itself.
 
 ## MakeCode host (`/makecode` subpath)
 
-Everything needed to embed `makecode.calliope.cc` as a `controller=2` iframe and
-wire it to the connected mini. It lives behind a subpath so the main entry stays
-free of the `@microbit/makecode-embed` peer dependency — apps that don't embed
-MakeCode never pull it in.
+The connection side of embedding `makecode.calliope.cc` as a `controller=2`
+iframe: its URL and the bridges to the connected mini. It lives behind a subpath
+so the main entry stays free of the `@microbit/makecode-embed` peer dependency —
+apps that don't embed MakeCode never pull it in.
+
+The frame driver, the toolbar and the share dialog live in calliope-ui
+(`@calliope-edu/ui/makecode`: `createMakeCodeDriver`, `MakeCodeToolbar`,
+`MakeCodeShareModal`, `MakeCodeLabels`), one source for Campus and Teachable.
+The driver knows no connection; hand it the widget's flash and file download:
+
+```ts
+import { createMakeCodeDriver } from '@calliope-edu/ui/makecode';
+import { flashCalliope, downloadHexFile } from '@calliope-edu/mini-connection-widget';
+
+createMakeCodeDriver({
+  iframe,
+  controllerId: 'CalliopeTeachable',
+  initialProjects,
+  onWorkspaceSave,
+  onDownload: ({ hex, name }) => void flashCalliope(hex, name),
+  onSave: ({ hex, name }) => downloadHexFile(hex, name),
+});
+```
 
 ```ts
 import {
-  createMakeCodeDriver,
   makeCodeIframeUrl,
   makeCodeEditorOrigin,
   createSerialMonitorBridge,
   JacdacHost,
-  MakeCodeToolbar,
-  MakeCodeShareModal,
 } from '@calliope-edu/mini-connection-widget/makecode';
 ```
 
 | Module | What it covers |
 |---|---|
-| `driver` | `MakeCodeFrameDriver` lifecycle. Compiled hexes route to `flashCalliope` (Download) and `downloadHexFile` ("Download as file") unless the host overrides them. |
 | `iframe-url` | The editor URL, including the `parentOrigin` param that puts the host in pxt's `_allowedOrigins` — without it the editor silently drops every `messagepacket` the host posts. |
 | `project` | Pure pxt.json helpers: Calliope headers, extension list/remove, `v1`/`v2`/`v3` board revision, structural validation. |
 | `serial-bridge` | Device serial → the editor's serial monitor, as the same `{type:'serial'}` message pxt's own reader posts. Declares `setSerialConsumer` so a flash-only mini 2 gets the widget's serial offer, and pauses while the Blocks LIVE runtime owns the link. |
 | `jacdac-host` | Jacdac frames between the device and pxt's Jacdac message simulator. |
-| `ui/` | `MakeCodeToolbar` + `MakeCodeShareModal`, built from calliope-ui and translated through `MakeCodeLabels`. The toolbar follows the surrounding theme; `theme="light"` / `"dark"` pins it. Its switch and buttons use calliope-ui's bar variants, which stand off the bar: white on grey, grey on white, black on dark grey, dark grey on black (`surface="subtle"`, the default, or `"default"` picks the bar's surface). `modeSwitch="pill"` / `"frame"` and `buttons="outline"` give the other looks. (The `--mkc-*` custom properties are gone, and so is the old `Popover` / `closeAllPopovers` export.) |
 
 The host still owns program storage, workspace-sync policy and program
 switching — those differ per app and deliberately stay in the app.
@@ -346,6 +370,52 @@ carrying the `simdriver` fix that forwards non-`sim` serial messages to the
 simulator frames (upstream drops them: `case 'serial': break`). The Calliope
 target additionally needs `SerialState.receiveData` to actually buffer the
 payload and raise `MICROBIT_SERIAL_EVT_DELIM_MATCH`.
+
+## Editor hosts (`/host` subpath)
+
+The host side of the editors' device protocols: what a page does for an
+editor whose device library is a puppet of its host. Moved here from
+calliope-campus, behaviour unchanged.
+
+```ts
+import {
+  CalliopeRemoteHost,     // calliope.read/write/subscribe for Blocks (and Snap!)
+  CalliopeHostSignals,    // setActive / rehandshake / onConnect / rearmInputs
+  BlocksRuntimeBanner,    // "transfer the Blocks program", outdated, mini 2 hints
+  startBlocksInPageHost,  // all three for the Blocks editor in the same page
+  pythonBoardId,          // the MicroPython board id for the detected mini
+  setHostLogger,
+} from '@calliope-edu/mini-connection-widget/host';
+```
+
+`CalliopeRemoteHost` answers an iframe (`{ iframe, origin }`, as Campus uses
+it) or any target (`{ post }`). `BlocksRuntimeBanner` is Campus's
+`BlocksBannerSource` as a plain class, with German and English texts
+(`BLOCKS_BANNER_LABELS_DE` / `_EN`).
+
+## Prebuilt widget (`pnpm build:bundle`)
+
+For editors that are not Svelte apps on their own address (the Blocks editor
+in scratch-gui, the MicroPython editor): `pnpm build:bundle` writes
+`dist/bundle/connection-widget.js`, one script with Svelte, calliope-ui and the
+patched microbit-connection inside and its styles injected by itself
+(calliope-ui's `--cui-` tokens and the components' scoped styles; nothing
+that restyles the page). It defines `window.CalliopeConnectionWidget`
+(`src/bundle/index.ts`):
+
+```js
+const w = window.CalliopeConnectionWidget;
+const widget = w.mount({ language: 'de' });       // button (top right), banner, dialogs, toasts
+w.startBlocksHost({ loadRuntimeHex });              // Blocks: answers scratch-vm's CalliopeRemote in this page
+await w.flash(hex, 'main', { programHasBle: false }); // MicroPython: transfer a program
+w.onSerialData(chunk => …); w.sendSerialData('…');
+widget.openPanel();                                 // the editor's own connection button
+```
+
+Editors load it only when they run on their own; inside Campus the page around
+them has the widget. Their build workflows get it from the composite action
+`.github/actions/bundle` (`with: { ref, path }`, output `commit`), which
+builds it in this repository's own install.
 
 ## Patches
 
@@ -450,7 +520,7 @@ checks pass with it.
 
 1. **Web component widget** — Svelte-built `<calliope-mini-connection>`
    element so any framework can mount the status panel without owning
-   Svelte.
+   Svelte. (The prebuilt widget above covers the editors for now.)
 2. **Capacitor mobile shells** — ship as iOS/Android apps. Native-bonded
    BLE handles the "macOS can't see Calliope in pairing mode" and "stale
    OS bond after USB flash" pain points the web version works around.

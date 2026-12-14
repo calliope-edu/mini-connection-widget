@@ -22,6 +22,7 @@
 import { BlocksFrameParser, type BlocksFrame } from './blocks-frame';
 import {
   ML_CHANNEL,
+  MlMotionSeqWatch,
   MlStreamWatch,
   isMlChannel,
   parseMlButton,
@@ -39,13 +40,14 @@ export type MlUsbLink = 'daplink' | 'jlink';
 interface LinkState {
   parser: BlocksFrameParser;
   watch: MlStreamWatch;
+  seq: MlMotionSeqWatch;
   reopen: (() => Promise<boolean>) | null;
   reopening: boolean;
 }
 
 const links: Record<MlUsbLink, LinkState> = {
-  daplink: { parser: new BlocksFrameParser(), watch: new MlStreamWatch(), reopen: null, reopening: false },
-  jlink: { parser: new BlocksFrameParser(), watch: new MlStreamWatch(), reopen: null, reopening: false },
+  daplink: { parser: new BlocksFrameParser(), watch: new MlStreamWatch(), seq: new MlMotionSeqWatch(), reopen: null, reopening: false },
+  jlink: { parser: new BlocksFrameParser(), watch: new MlStreamWatch(), seq: new MlMotionSeqWatch(), reopen: null, reopening: false },
 };
 
 const subscribers = new Set<(frame: BlocksFrame) => void>();
@@ -96,11 +98,24 @@ export function feedMlUsb(link: MlUsbLink, chunk: Uint8Array | string): void {
   for (const frame of l.parser.push(toBytes(chunk))) {
     if (!isMlChannel(frame.channel)) continue;
     if (l.watch.noteFrame(frame, now)) onArmed(link);
+    if (frame.channel === ML_CHANNEL.MOTION) noteMotionSeq(link, frame, now);
     for (const cb of subscribers) {
       try { cb(frame); } catch { /* a consumer's error is its own */ }
     }
     logFrame(frame, now);
   }
+}
+
+/** Log MOTION samples lost on a link: what a USB fault cost, in samples. */
+function noteMotionSeq(link: MlUsbLink, frame: BlocksFrame, now: number): void {
+  const seq = parseMlMotion(frame)?.seq;
+  if (seq === undefined) return;
+  const gap = links[link].seq.note(seq, now);
+  if (!gap) return;
+  appendLog({
+    direction: 'info',
+    text: `ML data program: ${gap.lost} MOTION sample(s) lost over USB (${link}), ${gap.silentMs} ms without MOTION`,
+  });
 }
 
 // ---- Program state ----------------------------------------------------------
@@ -165,6 +180,7 @@ function checkLinks(): void {
 
 function resetLink(link: MlUsbLink): void {
   const l = links[link];
+  l.seq.reset();
   if (!l.watch.running) return;
   l.watch.reset();
   l.parser = new BlocksFrameParser();

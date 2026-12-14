@@ -1,7 +1,11 @@
 /**
- * MakeCode host integration — everything a Svelte app needs to embed
- * makecode.calliope.cc as a controller=2 iframe and wire it to the connected
- * Calliope mini.
+ * MakeCode host integration — the connection side of embedding
+ * makecode.calliope.cc as a controller=2 iframe: its URL, the serial monitor and
+ * Jacdac bridges to the connected Calliope mini, and pxt.json helpers.
+ *
+ * The frame driver, the toolbar and the share dialog live in calliope-ui
+ * (`@calliope-edu/ui/makecode`); hand its `createMakeCodeDriver` the widget's
+ * `flashCalliope` and `downloadHexFile` as `onDownload` / `onSave`.
  *
  * Imported as `@calliope-edu/mini-connection-widget/makecode` so the main entry
  * stays free of the `@microbit/makecode-embed` peer dependency: apps that don't
@@ -10,16 +14,6 @@
  * The host still owns its own program storage, workspace-sync policy and
  * program-switch strategy — those differ per app and deliberately stay there.
  */
-
-export {
-  createMakeCodeDriver,
-  type CreateDriverOptions,
-  type DriverHandle,
-  type MakeCodeDownload,
-  type MakeCodeMode,
-  type MakeCodeProject,
-  type ShareResult,
-} from './driver';
 
 export {
   makeCodeIframeUrl,
@@ -56,12 +50,3 @@ export {
   type JacdacLogDirection,
   type JacdacLogLevel,
 } from './jacdac-host';
-
-export { default as MakeCodeToolbar } from './ui/MakeCodeToolbar.svelte';
-export { default as MakeCodeShareModal } from './ui/MakeCodeShareModal.svelte';
-
-export {
-  DEFAULT_MAKECODE_LABELS,
-  mergeMakeCodeLabels,
-  type MakeCodeLabels,
-} from './ui/labels';
