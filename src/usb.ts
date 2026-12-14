@@ -18,7 +18,7 @@ import {
 } from './state';
 import { appendLog } from './log';
 import { detectCalliopeVersion, downloadHexFile } from './helpers';
-import { usbFlashDataSource } from './usb-flash-data';
+import { jlinkHexImage, usbFlashDataSource } from './usb-flash-data';
 import { awaitMini2FlashChoice } from './mini2-flash-fallback';
 import { connectJLinkSerial } from './web-serial';
 import { friendlyNameFromDeviceId } from './friendly-name';
@@ -659,7 +659,7 @@ async function flashJLinkDevice(device: any, hex: string, name: string): Promise
   for (;;) {
     try {
       attempts++;
-      await flashViaJLinkMsdImage(device, hex, {
+      await flashViaJLinkMsdImage(device, jlinkHexImage(hex), {
         onProgress: (f) => updateState((s) => ({ ...s, flashProgress: Math.round(f * 100) })),
         onLog: (line) => appendLog({ direction: 'info', text: `jlink: ${line}` }),
       });
