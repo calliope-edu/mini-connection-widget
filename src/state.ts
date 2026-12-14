@@ -222,6 +222,16 @@ const bleSupported =
 
 export const SUPPORT = { usb: usbSupported, ble: bleSupported };
 
+/**
+ * A Calliope mini 2 is on USB over its own path: the SEGGER J-Link flash link
+ * or its CDC serial port. That is a working USB connection with no DAPLink
+ * board behind it, so the DAPLink recovery ladder (usb-recovery.ts) and the
+ * USB reconnect daemon (reconnect-daemon.ts) both stand down while it holds.
+ */
+export function mini2OnUsb(s: CalliopeState): boolean {
+  return s.jlinkUsbStatus === 'connected' || s.jlinkSerialStatus === 'connected';
+}
+
 function recomputeOverall(s: CalliopeState): CalliopeState {
   let status: CalliopeStatus;
   if (s.flashTransport) status = 'flashing';

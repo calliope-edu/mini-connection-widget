@@ -30,7 +30,7 @@
  */
 
 import { writable, type Readable } from './store';
-import { calliopeState, getState, type CalliopeState } from './state';
+import { calliopeState, getState, mini2OnUsb, type CalliopeState } from './state';
 import { appendLog } from './log';
 
 export type UsbRecoveryRung = 'none' | 'reconnecting' | 'replug' | 'reload';
@@ -103,12 +103,10 @@ function recoveryMoot(s: CalliopeState): boolean {
   return s.usbStatus === 'connected'
     || s.userDisconnectedUsb
     || s.bleStatus === 'connected'
-    // A Calliope mini 2 came (back) over its own USB path — the SEGGER J-Link
-    // flash link or its CDC serial port. That is a working USB connection too:
-    // without this, swapping a mini 1/3 for a mini 2 left the ladder running
+    // A Calliope mini 2 came (back) over its own USB path. Without this,
+    // swapping a mini 1/3 for a mini 2 left the ladder running
     // (reconnecting → replug → reload) while the mini 2 flashed fine.
-    || s.jlinkUsbStatus === 'connected'
-    || s.jlinkSerialStatus === 'connected';
+    || mini2OnUsb(s);
 }
 
 /**

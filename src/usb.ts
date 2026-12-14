@@ -17,7 +17,7 @@ import {
   type CalliopeStatus,
 } from './state';
 import { appendLog } from './log';
-import { detectCalliopeVersion, downloadHexFile, stripMakeCodeMetadata } from './helpers';
+import { detectCalliopeVersion, downloadHexFile } from './helpers';
 import { usbFlashDataSource } from './usb-flash-data';
 import { awaitMini2FlashChoice } from './mini2-flash-fallback';
 import { connectJLinkSerial } from './web-serial';
@@ -810,17 +810,22 @@ export async function flashCalliopeViaUsb(hex: string, name: string, opts: UsbFl
     lastFlashName: name,
   }));
 
-  const cleanHex = stripMakeCodeMetadata(hex);
-  appendLog({
-    direction: 'info',
-    text: `Flashing via USB "${name}" (${Math.round(cleanHex.length / 1024)} KB)`,
-  });
+  appendLog({ direction: 'info', text: `Flashing via USB "${name}"` });
 
   // Upstream's `FlashDataSource` is `(boardVersion) => Promise<string|Uint8Array>`.
   // A Universal Hex is split into the connected board's image here: the
   // library's partial flash can't parse the Universal Hex record types and
-  // would fail instead of falling back (see usb-flash-data.ts).
-  const dataSource: FlashDataSource = usbFlashDataSource(hex);
+  // would fail instead of falling back (see usb-flash-data.ts). The size is
+  // logged after the split, so it is the image that actually gets flashed.
+  const splitSource = usbFlashDataSource(hex);
+  const dataSource: FlashDataSource = async (boardVersion) => {
+    const data = await splitSource(boardVersion);
+    appendLog({
+      direction: 'info',
+      text: `Flash image for ${boardVersion}: ${Math.round(data.length / 1024)} KB`,
+    });
+    return data;
+  };
   const progress: ProgressCallback = applyFlashProgress;
 
   // Pull every serialdata subscriber off the connection before flashing.

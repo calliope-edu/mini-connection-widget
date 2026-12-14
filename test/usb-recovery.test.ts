@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { getState, updateState } from '../src/state.ts';
+import { getState, mini2OnUsb, updateState } from '../src/state.ts';
 import { armUsbRecovery, calliopeUsbRecovery, clearUsbRecovery, type UsbRecoveryRung } from '../src/usb-recovery.ts';
 
 function rung(): UsbRecoveryRung {
@@ -50,4 +50,15 @@ test('no ladder is armed while a mini 2 is connected', () => {
   assert.equal(rung(), 'none');
   assert.equal(getState().jlinkUsbStatus, 'connected');
   reset();
+});
+
+// The same check keeps the USB reconnect daemon from polling getDevices()
+// behind a mini 2's back (reconnect-daemon.ts shouldRunUsb).
+test('mini2OnUsb: either mini 2 link counts, a DAPLink board alone does not', () => {
+  const base = { ...getState(), jlinkUsbStatus: 'disconnected', jlinkSerialStatus: 'disconnected' } as const;
+  assert.equal(mini2OnUsb(base), false);
+  assert.equal(mini2OnUsb({ ...base, usbStatus: 'connected' }), false);
+  assert.equal(mini2OnUsb({ ...base, jlinkUsbStatus: 'connected' }), true);
+  assert.equal(mini2OnUsb({ ...base, jlinkSerialStatus: 'connected' }), true);
+  assert.equal(mini2OnUsb({ ...base, jlinkUsbStatus: 'connecting' }), false);
 });
