@@ -23,7 +23,7 @@
  * reappears, but we don't want to burn CPU more often than that.
  */
 
-import { calliopeState, getState, updateState, SUPPORT } from './state';
+import { calliopeState, getState, updateState, SUPPORT, mini2OnUsb } from './state';
 import { get } from './store';
 import { appendLog } from './log';
 import { reconnectBleIfPermitted } from './ble';
@@ -97,6 +97,9 @@ function shouldRunUsb(): boolean {
   if (!SUPPORT.usb) return false;
   const s = getState();
   if (s.usbStatus === 'connected' || s.usbStatus === 'connecting') return false;
+  // A mini 2 is on USB (J-Link flash link or CDC serial): there is no DAPLink
+  // board to re-grab, so don't poll getDevices() every 1.5 s behind its back.
+  if (mini2OnUsb(s)) return false;
   if (s.userDisconnectedUsb) return false;
   if (s.flashTransport === 'ble') return false;
   return true;
