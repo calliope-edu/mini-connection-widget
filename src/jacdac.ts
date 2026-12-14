@@ -46,7 +46,7 @@ interface ArmDebugLike {
  * Reach the ArmDebug handle on the held USB connection. `device` is a
  * TS-private field on MicrobitUSBConnectionImpl, and `device.adi`
  * (USBDeviceWrapper.adi) is the public ArmDebug — field names confirmed for
- * @microbit/microbit-connection 1.0.0-beta.1. A `getArmDebug()` accessor could
+ * @microbit/microbit-connection 1.0.3. A `getArmDebug()` accessor could
  * be added to the package patch to remove this cast (see the Layer-2 design),
  * but the cast keeps Layer 2 self-contained in the widget.
  */

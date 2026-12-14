@@ -91,7 +91,7 @@ export function getBleConn(): MicrobitBluetoothConnection | null { return bleCon
  * Pull the underlying `BluetoothDevice` (web) / `BleDevice` (capacitor
  * native) out of the lib's private state. Upstream doesn't expose the
  * device through its public interface; the field name has been stable
- * across all 1.0.0-beta.* versions so far. If/when upstream adds a public
+ * from 1.0.0-beta.* through 1.0.3. If/when upstream adds a public
  * getter, replace this cast with the proper call.
  *
  * We need access to the underlying device to run our own BLE flash

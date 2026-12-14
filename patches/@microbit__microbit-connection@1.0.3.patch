@@ -1,8 +1,8 @@
 diff --git a/build/cjs/bluetooth/connection.js b/build/cjs/bluetooth/connection.js
-index bd3d0ed49a2062a55d257e85657ec849b7ea724f..fc985ff59697c2ceeb3e700bc659efd76ace150d 100644
+index ae61130f67184b734c159ffe6f3155b87fecf7db..c6fb8fe895a9686595b98082e2d4c14082aaa32a 100644
 --- a/build/cjs/bluetooth/connection.js
 +++ b/build/cjs/bluetooth/connection.js
-@@ -276,9 +276,12 @@ class MicrobitBluetoothConnectionImpl extends events_js_1.TypedEventTarget {
+@@ -287,9 +287,12 @@ class MicrobitBluetoothConnectionImpl extends events_js_1.TypedEventTarget {
          // Support both the default "BBC micro:bit" name and the shorter "uBit"
          // name used by some MakeCode extensions (e.g. bsiever/microbit-pxt-blehid).
          // See https://github.com/bsiever/microbit-pxt-blehid/issues/31
@@ -17,7 +17,7 @@ index bd3d0ed49a2062a55d257e85657ec849b7ea724f..fc985ff59697c2ceeb3e700bc659efd7
          // If we have a cached device, check if it still matches the current filter.
          // If not, clear it so we find a new device.
          if (this.bleDevice) {
-@@ -521,6 +524,11 @@ class MicrobitBluetoothConnectionImpl extends events_js_1.TypedEventTarget {
+@@ -532,6 +535,11 @@ class MicrobitBluetoothConnectionImpl extends events_js_1.TypedEventTarget {
              profile_js_1.profile.magnetometer.id,
              profile_js_1.profile.temperature.id,
              profile_js_1.profile.uart.id,
@@ -30,7 +30,7 @@ index bd3d0ed49a2062a55d257e85657ec849b7ea724f..fc985ff59697c2ceeb3e700bc659efd7
          // Temporarily patch navigator.bluetooth.requestDevice to support multiple
          // name prefix filters. The capacitor-ble plugin only supports a single
 diff --git a/build/cjs/bluetooth/services/device-information-service.js b/build/cjs/bluetooth/services/device-information-service.js
-index 8c3da78c27a79bc9759dd9af9b3079cfe245bcc6..817dc719d7736eb8a045c3e862c4a6d51fa7eade 100644
+index 8c3da78c27a79bc9759dd9af9b3079cfe245bcc6..32d947f721a39e7f038715ba088f05622a1b2113 100644
 --- a/build/cjs/bluetooth/services/device-information-service.js
 +++ b/build/cjs/bluetooth/services/device-information-service.js
 @@ -16,13 +16,21 @@ class DeviceInformationService {
@@ -59,7 +59,7 @@ index 8c3da78c27a79bc9759dd9af9b3079cfe245bcc6..817dc719d7736eb8a045c3e862c4a6d5
  }
  exports.DeviceInformationService = DeviceInformationService;
 diff --git a/build/cjs/usb/connection.d.ts b/build/cjs/usb/connection.d.ts
-index 5d63b9ce50c3c80907ff33444c2898f118379e32..081a4e871a7e056b6d3e75760e5f4585ae7ab553 100644
+index 5d63b9ce50c3c80907ff33444c2898f118379e32..013b6b4aa80b9d2b318963b915179852401d0cc6 100644
 --- a/build/cjs/usb/connection.d.ts
 +++ b/build/cjs/usb/connection.d.ts
 @@ -58,7 +58,7 @@ export interface MicrobitUSBConnection extends DeviceConnection {
@@ -72,7 +72,7 @@ index 5d63b9ce50c3c80907ff33444c2898f118379e32..081a4e871a7e056b6d3e75760e5f4585
       * Gets micro:bit deviceId.
       *
 diff --git a/build/cjs/usb/connection.js b/build/cjs/usb/connection.js
-index e04b8bfd599dbe03b3d8c5adb0d63f1a780a4b59..1c98109603f77311be2bab9aa3db1b9e3afcde3b 100644
+index 358a71869413d4807211b42dcda8d480820dccfb..47efb55b9872886fad7fee2c58f694bc2dd69cde 100644
 --- a/build/cjs/usb/connection.js
 +++ b/build/cjs/usb/connection.js
 @@ -15,7 +15,16 @@ const promise_queue_js_1 = require("./promise-queue.js");
@@ -93,7 +93,7 @@ index e04b8bfd599dbe03b3d8c5adb0d63f1a780a4b59..1c98109603f77311be2bab9aa3db1b9e
  exports.DeviceSelectionMode = {
      /**
       * Attempts to connect to known device, otherwise asks which device to
-@@ -351,6 +360,7 @@ class MicrobitUSBConnectionImpl extends events_js_1.TypedEventTarget {
+@@ -352,6 +361,7 @@ class MicrobitUSBConnectionImpl extends events_js_1.TypedEventTarget {
          const data = await dataSource(boardVersion);
          const flashing = new partial_flashing_js_1.PartialFlashing(this.device, this.logging, boardVersion, pageSize, numPages);
          let wasPartial = false;
@@ -101,7 +101,7 @@ index e04b8bfd599dbe03b3d8c5adb0d63f1a780a4b59..1c98109603f77311be2bab9aa3db1b9e
          try {
              if (partial) {
                  wasPartial = await flashing.flashAsync(data, progress);
-@@ -358,6 +368,7 @@ class MicrobitUSBConnectionImpl extends events_js_1.TypedEventTarget {
+@@ -359,6 +369,7 @@ class MicrobitUSBConnectionImpl extends events_js_1.TypedEventTarget {
              else {
                  await flashing.fullFlashAsync(data, progress);
              }
@@ -109,7 +109,7 @@ index e04b8bfd599dbe03b3d8c5adb0d63f1a780a4b59..1c98109603f77311be2bab9aa3db1b9e
          }
          finally {
              progress(wasPartial ? device_js_1.ProgressStage.PartialFlashing : device_js_1.ProgressStage.FullFlashing, undefined);
-@@ -367,14 +378,29 @@ class MicrobitUSBConnectionImpl extends events_js_1.TypedEventTarget {
+@@ -368,14 +379,29 @@ class MicrobitUSBConnectionImpl extends events_js_1.TypedEventTarget {
                  await this.disconnect(false, device_js_1.ConnectionStatus.Paused);
              }
              else {
@@ -147,11 +147,13 @@ index e04b8bfd599dbe03b3d8c5adb0d63f1a780a4b59..1c98109603f77311be2bab9aa3db1b9e
                  }
                  if (wasPartial) {
                      // Partial flash writes pages via SWD without resetting.
-@@ -384,9 +410,16 @@ class MicrobitUSBConnectionImpl extends events_js_1.TypedEventTarget {
+@@ -384,10 +410,17 @@ class MicrobitUSBConnectionImpl extends events_js_1.TypedEventTarget {
+                     try {
                          await this.device.cortexM.reset();
                      }
-                     catch (e) {
+-                    catch {
 -                        // Allow errors on resetting, user can always manually reset if necessary.
++                    catch (e) {
 +                        this.log("Post-flash reset failed: " + e);
 +                        postFlashError = postFlashError ?? e;
                      }
@@ -166,7 +168,7 @@ index e04b8bfd599dbe03b3d8c5adb0d63f1a780a4b59..1c98109603f77311be2bab9aa3db1b9e
          }
      }
 diff --git a/build/cjs/usb/daplink.js b/build/cjs/usb/daplink.js
-index 39d7da6871f850ac8eedd516a381740ebff55550..32ca22bf5daa921e19d118ab9a317acf66fb0a7a 100644
+index ef0ce27b65136d5d7686249cdcab49d93dc13c13..f8809a1e85c272398b05fca9a5802e3e488d4fee 100644
 --- a/build/cjs/usb/daplink.js
 +++ b/build/cjs/usb/daplink.js
 @@ -89,10 +89,23 @@ class DapLinkSerial {
@@ -214,7 +216,7 @@ index 39d7da6871f850ac8eedd516a381740ebff55550..32ca22bf5daa921e19d118ab9a317acf
      catch (error) {
          try {
 diff --git a/build/cjs/usb/partial-flashing.js b/build/cjs/usb/partial-flashing.js
-index 52ac6009ae741d29290dfd866626014bf43df0a4..cf9b60a35e3cc0ae0794d83001f6b52143ff9f48 100644
+index b5ecebe5d3c2b597bdaa4b4a3ac968e325fc58a9..d6df6ca2667282fdd001aa1dd45ad0dec6e38fe7 100644
 --- a/build/cjs/usb/partial-flashing.js
 +++ b/build/cjs/usb/partial-flashing.js
 @@ -190,7 +190,38 @@ class PartialFlashing {
@@ -300,10 +302,10 @@ index 52ac6009ae741d29290dfd866626014bf43df0a4..cf9b60a35e3cc0ae0794d83001f6b521
          return partial;
      }
 diff --git a/build/esm/bluetooth/connection.js b/build/esm/bluetooth/connection.js
-index 6ee75313cf8ee01d1a986112c6d101289e95eef2..1828d0427707cbe6614b84512a12e97b006ff694 100644
+index eef8e8ab938c2d602cabd175cf009679eac5396b..d55ee0c265c5e28408218dcd5679cebe1519dc6a 100644
 --- a/build/esm/bluetooth/connection.js
 +++ b/build/esm/bluetooth/connection.js
-@@ -246,9 +246,12 @@ class MicrobitBluetoothConnectionImpl extends TypedEventTarget {
+@@ -247,9 +247,12 @@ class MicrobitBluetoothConnectionImpl extends TypedEventTarget {
          // Support both the default "BBC micro:bit" name and the shorter "uBit"
          // name used by some MakeCode extensions (e.g. bsiever/microbit-pxt-blehid).
          // See https://github.com/bsiever/microbit-pxt-blehid/issues/31
@@ -318,7 +320,7 @@ index 6ee75313cf8ee01d1a986112c6d101289e95eef2..1828d0427707cbe6614b84512a12e97b
          // If we have a cached device, check if it still matches the current filter.
          // If not, clear it so we find a new device.
          if (this.bleDevice) {
-@@ -491,6 +494,11 @@ class MicrobitBluetoothConnectionImpl extends TypedEventTarget {
+@@ -492,6 +495,11 @@ class MicrobitBluetoothConnectionImpl extends TypedEventTarget {
              profile.magnetometer.id,
              profile.temperature.id,
              profile.uart.id,
@@ -331,7 +333,7 @@ index 6ee75313cf8ee01d1a986112c6d101289e95eef2..1828d0427707cbe6614b84512a12e97b
          // Temporarily patch navigator.bluetooth.requestDevice to support multiple
          // name prefix filters. The capacitor-ble plugin only supports a single
 diff --git a/build/esm/bluetooth/services/device-information-service.js b/build/esm/bluetooth/services/device-information-service.js
-index 496d40d498fbbe95895f48646c77f71c5f5a669c..31dbc2ad36849f54445416495cda6b4f62b12308 100644
+index 496d40d498fbbe95895f48646c77f71c5f5a669c..77d2a629db695e260facca8fae6e315dfbbd22cb 100644
 --- a/build/esm/bluetooth/services/device-information-service.js
 +++ b/build/esm/bluetooth/services/device-information-service.js
 @@ -13,13 +13,21 @@ export class DeviceInformationService {
@@ -361,7 +363,7 @@ index 496d40d498fbbe95895f48646c77f71c5f5a669c..31dbc2ad36849f54445416495cda6b4f
  //# sourceMappingURL=device-information-service.js.map
 \ No newline at end of file
 diff --git a/build/esm/usb/connection.d.ts b/build/esm/usb/connection.d.ts
-index 5d63b9ce50c3c80907ff33444c2898f118379e32..081a4e871a7e056b6d3e75760e5f4585ae7ab553 100644
+index 5d63b9ce50c3c80907ff33444c2898f118379e32..013b6b4aa80b9d2b318963b915179852401d0cc6 100644
 --- a/build/esm/usb/connection.d.ts
 +++ b/build/esm/usb/connection.d.ts
 @@ -58,7 +58,7 @@ export interface MicrobitUSBConnection extends DeviceConnection {
@@ -374,7 +376,7 @@ index 5d63b9ce50c3c80907ff33444c2898f118379e32..081a4e871a7e056b6d3e75760e5f4585
       * Gets micro:bit deviceId.
       *
 diff --git a/build/esm/usb/connection.js b/build/esm/usb/connection.js
-index f685da48a3bcab4dfcd4a13667efc2ff902dfb51..0559cdf94cba79c794b1930dd2006bb1ad5bd641 100644
+index 9eb7a1bff2709cfffd9d3dfb12095107eac22557..4a2780c767376f7a683fe7c135e30193c03f4cd0 100644
 --- a/build/esm/usb/connection.js
 +++ b/build/esm/usb/connection.js
 @@ -12,7 +12,16 @@ import { PromiseQueue } from "./promise-queue.js";
@@ -395,7 +397,7 @@ index f685da48a3bcab4dfcd4a13667efc2ff902dfb51..0559cdf94cba79c794b1930dd2006bb1
  export const DeviceSelectionMode = {
      /**
       * Attempts to connect to known device, otherwise asks which device to
-@@ -347,6 +356,7 @@ class MicrobitUSBConnectionImpl extends TypedEventTarget {
+@@ -348,6 +357,7 @@ class MicrobitUSBConnectionImpl extends TypedEventTarget {
          const data = await dataSource(boardVersion);
          const flashing = new PartialFlashing(this.device, this.logging, boardVersion, pageSize, numPages);
          let wasPartial = false;
@@ -403,7 +405,7 @@ index f685da48a3bcab4dfcd4a13667efc2ff902dfb51..0559cdf94cba79c794b1930dd2006bb1
          try {
              if (partial) {
                  wasPartial = await flashing.flashAsync(data, progress);
-@@ -354,6 +364,7 @@ class MicrobitUSBConnectionImpl extends TypedEventTarget {
+@@ -355,6 +365,7 @@ class MicrobitUSBConnectionImpl extends TypedEventTarget {
              else {
                  await flashing.fullFlashAsync(data, progress);
              }
@@ -411,7 +413,7 @@ index f685da48a3bcab4dfcd4a13667efc2ff902dfb51..0559cdf94cba79c794b1930dd2006bb1
          }
          finally {
              progress(wasPartial ? ProgressStage.PartialFlashing : ProgressStage.FullFlashing, undefined);
-@@ -363,14 +374,29 @@ class MicrobitUSBConnectionImpl extends TypedEventTarget {
+@@ -364,14 +375,29 @@ class MicrobitUSBConnectionImpl extends TypedEventTarget {
                  await this.disconnect(false, ConnectionStatus.Paused);
              }
              else {
@@ -449,11 +451,13 @@ index f685da48a3bcab4dfcd4a13667efc2ff902dfb51..0559cdf94cba79c794b1930dd2006bb1
                  }
                  if (wasPartial) {
                      // Partial flash writes pages via SWD without resetting.
-@@ -380,9 +406,16 @@ class MicrobitUSBConnectionImpl extends TypedEventTarget {
+@@ -380,10 +406,17 @@ class MicrobitUSBConnectionImpl extends TypedEventTarget {
+                     try {
                          await this.device.cortexM.reset();
                      }
-                     catch (e) {
+-                    catch {
 -                        // Allow errors on resetting, user can always manually reset if necessary.
++                    catch (e) {
 +                        this.log("Post-flash reset failed: " + e);
 +                        postFlashError = postFlashError ?? e;
                      }
@@ -468,7 +472,7 @@ index f685da48a3bcab4dfcd4a13667efc2ff902dfb51..0559cdf94cba79c794b1930dd2006bb1
          }
      }
 diff --git a/build/esm/usb/daplink.js b/build/esm/usb/daplink.js
-index 50c5a21add13678ef49e1857b380bfaad2b0e82d..a62de8b9ba71964b6ce840299a9e32deeb3edd1f 100644
+index a1f24cf1911fdab9c18afe93d71da17bbcf930f1..8fe9dd1e962d797f8b49d15560fdaadee8951690 100644
 --- a/build/esm/usb/daplink.js
 +++ b/build/esm/usb/daplink.js
 @@ -83,10 +83,23 @@ export class DapLinkSerial {
@@ -516,7 +520,7 @@ index 50c5a21add13678ef49e1857b380bfaad2b0e82d..a62de8b9ba71964b6ce840299a9e32de
      catch (error) {
          try {
 diff --git a/build/esm/usb/partial-flashing.js b/build/esm/usb/partial-flashing.js
-index 29760394b36be2cac5a80812f22346da97c04878..2d31048f3ba07b164d2d6a7bd263e2b3a52a495f 100644
+index 8bf2bfd441c867508fa43475cca3d3d6eb0f66fd..e819075cb0c7b8139b0c422f7816ca6a014bdc81 100644
 --- a/build/esm/usb/partial-flashing.js
 +++ b/build/esm/usb/partial-flashing.js
 @@ -184,7 +184,38 @@ export class PartialFlashing {

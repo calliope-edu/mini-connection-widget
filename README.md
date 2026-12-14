@@ -55,18 +55,18 @@ local checkout (`link:`), or a vendored copy. With pnpm:
     // calliope-main from v0.1.0 on.
     "@calliope-edu/ui":
       "github:calliope-edu/calliope-ui#v0.1.0",
-    "@capacitor-community/bluetooth-le": "^7.3.0",
-    "@capacitor/core": "^7.4.4",
-    "@capacitor/filesystem": "^7.1.6",
-    "@microbit/capacitor-community-nordic-dfu": "v7.0.0-microbit.4",
-    "@microbit/microbit-connection": "1.0.0-beta.1"
+    "@capacitor-community/bluetooth-le": "^8.4.0",
+    "@capacitor/core": "^8.7.1",
+    "@capacitor/filesystem": "^8.1.6",
+    "@microbit/capacitor-community-nordic-dfu": "8.0.0-microbit.3",
+    "@microbit/microbit-connection": "1.0.3"
   },
   "pnpm": {
     "patchedDependencies": {
       // Copy the patch out of this repo's patches/ into your own patches/.
       // A path into the widget checkout only resolves when it is a sibling.
-      "@microbit/microbit-connection@1.0.0-beta.1":
-        "patches/@microbit__microbit-connection@1.0.0-beta.1.patch"
+      "@microbit/microbit-connection@1.0.3":
+        "patches/@microbit__microbit-connection@1.0.3.patch"
     }
   }
 }
@@ -419,9 +419,11 @@ builds it in this repository's own install.
 
 ## Patches
 
-A single `pnpm patch` on top of `@microbit/microbit-connection` carries four
-Calliope-specific fixes. Patch file:
-[`patches/@microbit__microbit-connection@1.0.0-beta.1.patch`](./patches).
+A single `pnpm patch` on top of `@microbit/microbit-connection` carries
+Calliope-specific fixes and some generic ones. Patch file:
+[`patches/@microbit__microbit-connection@1.0.3.patch`](./patches).
+
+Calliope-specific:
 
 | Patch | Why |
 |---|---|
@@ -429,6 +431,16 @@ Calliope-specific fixes. Patch file:
 | `Calliope mini` namePrefix in BLE picker | Upstream only lists `BBC micro:bit` and `uBit`. |
 | `partialFlashing` UUID in BLE optionalServices | Web Bluetooth requires every service to be declared at `requestDevice` time; upstream omits the partial-flashing UUID. |
 | Lenient `getBoardVersion` | Upstream throws on any model number that isn't `BBC micro:bit`/`BBC micro:bit v2`. Calliope reports `Calliope mini V2`/`V3`. Patched to accept `calliope mini` / `v2` substrings and default to `V2` on unknown strings. |
+
+Generic (not tied to Calliope hardware):
+
+| Patch | Why |
+|---|---|
+| DAPLink serial reads as Latin-1 (`usb/daplink.js`) | Upstream decodes serial bytes as UTF-8, which turns `0xFF` (the start byte of every Blocks frame) into U+FFFD. `String.fromCharCode` keeps every byte 0..255 as its char code; `TextDecoder("iso-8859-1")` would not (it is windows-1252 and remaps 0x80–0x9F). |
+| `serialWrite` takes `string \| Uint8Array` (`usb/daplink.js`, `usb/connection.d.ts`) | The Blocks wire protocol sends raw bytes; UTF-8 encoding a string would mangle bytes above 0x7F. |
+| Verified partial flash (`usb/partial-flashing.js`) | After writing the changed pages, the checksums are read again and pages that did not stick are re-flashed (up to two more rounds), then it throws so the caller falls back to a full flash. Seen in the field: pages silently missing after interleaved DAP traffic, with the flash reporting success. |
+| Post-flash reset always runs (`usb/connection.js`) | Upstream skips the reset after a partial flash when `reinit` or restarting serial throws, leaving the board halted with a dark display. Now the reset always runs; reinit and reset errors are logged and rethrown (only when the flash itself succeeded) instead of swallowed. |
+| Progress `1.0` means done (`usb/daplink.js`, `usb/partial-flashing.js`) | The final progress `1` is reported only after `FLASH_CLOSE`/`FLASH_RESET` (full flash) or after verification and UICR (partial flash), so callers can treat an exact `1.0` as "flash really complete". |
 
 Generic improvements that don't depend on Calliope hardware are PR
 candidates for upstream rather than patches; the patch set should shrink
@@ -440,7 +452,8 @@ A walkthrough — happy path first, conflicts at the bottom.
 
 1. **Diff first.** Locally clone `microbit-foundation/microbit-connection`
    (or use GitHub's compare view) and check whether the new release touches
-   any of the files we patch: `build/*/usb/connection.js`,
+   any of the files we patch: `build/*/usb/connection.js` (and `.d.ts`),
+   `build/*/usb/daplink.js`, `build/*/usb/partial-flashing.js`,
    `build/*/bluetooth/connection.js`,
    `build/*/bluetooth/services/device-information-service.js`.
 

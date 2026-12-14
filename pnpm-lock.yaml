@@ -5,9 +5,9 @@ settings:
   excludeLinksFromLockfile: false
 
 patchedDependencies:
-  '@microbit/microbit-connection@1.0.0-beta.1':
-    hash: 3a3e1b01d7b3448faecf48d5d65f9a94e8d2261f2c912c26b1b14f4411d84f5d
-    path: patches/@microbit__microbit-connection@1.0.0-beta.1.patch
+  '@microbit/microbit-connection@1.0.3':
+    hash: 8d9aea16c0bc498112c259b8888f3614ba1a97d97dc3e3343955f63466b4327b
+    path: patches/@microbit__microbit-connection@1.0.3.patch
 
 importers:
 
@@ -30,20 +30,20 @@ importers:
         specifier: github:calliope-edu/calliope-ui#v0.1.0
         version: https://codeload.github.com/calliope-edu/calliope-ui/tar.gz/88182e09e92c07637e530cf6ddd2b8eca50d946f(@internationalized/date@3.12.4)(svelte@5.55.7)
       '@capacitor-community/bluetooth-le':
-        specifier: ^7.3.0
-        version: 7.3.2(@capacitor/core@7.6.2)
+        specifier: ^8.4.0
+        version: 8.4.0(@capacitor/core@8.7.1)
       '@capacitor/core':
-        specifier: ^7.4.4
-        version: 7.6.2
+        specifier: ^8.7.1
+        version: 8.7.1
       '@capacitor/filesystem':
-        specifier: ^7.1.6
-        version: 7.1.8(@capacitor/core@7.6.2)
+        specifier: ^8.1.6
+        version: 8.1.6(@capacitor/core@8.7.1)
       '@microbit/capacitor-community-nordic-dfu':
-        specifier: v7.0.0-microbit.4
-        version: 7.0.0-microbit.4(@capacitor/core@7.6.2)
+        specifier: 8.0.0-microbit.3
+        version: 8.0.0-microbit.3(@capacitor/core@8.7.1)
       '@microbit/microbit-connection':
-        specifier: 1.0.0-beta.1
-        version: 1.0.0-beta.1(patch_hash=3a3e1b01d7b3448faecf48d5d65f9a94e8d2261f2c912c26b1b14f4411d84f5d)(@capacitor-community/bluetooth-le@7.3.2(@capacitor/core@7.6.2))(@capacitor/core@7.6.2)(@capacitor/filesystem@7.1.8(@capacitor/core@7.6.2))(@microbit/capacitor-community-nordic-dfu@7.0.0-microbit.4(@capacitor/core@7.6.2))(tslib@2.8.1)
+        specifier: 1.0.3
+        version: 1.0.3(patch_hash=8d9aea16c0bc498112c259b8888f3614ba1a97d97dc3e3343955f63466b4327b)(@capacitor-community/bluetooth-le@8.4.0(@capacitor/core@8.7.1))(@capacitor/core@8.7.1)(@capacitor/filesystem@8.1.6(@capacitor/core@8.7.1))(@microbit/capacitor-community-nordic-dfu@8.0.0-microbit.3(@capacitor/core@8.7.1))
       '@sveltejs/vite-plugin-svelte':
         specifier: ^6.2.4
         version: 6.2.4(svelte@5.55.7)(vite@7.3.8)
@@ -69,18 +69,18 @@ packages:
     peerDependencies:
       svelte: ^5.0.0
 
-  '@capacitor-community/bluetooth-le@7.3.2':
-    resolution: {integrity: sha512-7dgtglFXGmyS849XtIZ62iA997aE3yqNsq7XsC8yjR8dqe/agh852+nW1Zk/8QlG58dPu/K5fxVzlWZvZFb80g==}
+  '@capacitor-community/bluetooth-le@8.4.0':
+    resolution: {integrity: sha512-3LL3BlEdPsImgL+Ttmr4meZ5rNwjPZsdhaebhQJ1xzqsQURoD7OrW/LGuEvwgyhxqaT+ogIQMpkH7VU3ivBeLg==}
     peerDependencies:
-      '@capacitor/core': '>=7.0.0'
+      '@capacitor/core': '>=8.0.0'
 
-  '@capacitor/core@7.6.2':
-    resolution: {integrity: sha512-8HRKEUlYpCOeRec8bCHZwEA4o/E2q5dhHSd0v/Cr6+ume08fZY/gniF+ZCKF+6DO0T/nRaBeNRQn6Up+45J1mg==}
+  '@capacitor/core@8.7.1':
+    resolution: {integrity: sha512-ysrJo4CG4ympkKotvSWLR1y/mDdJArUcIApVQcULGHWAc06fWwXK66kSFght9q/6Nmcdfr8yTzVn/tu2U9iMZQ==}
 
-  '@capacitor/filesystem@7.1.8':
-    resolution: {integrity: sha512-Qpw/2SE4/CzqAUvGgSM9hw/uXQ5qoOaF4wxbToXwpAaKPS+tzletS1h5ti3jjLmGcqizTs2sEXMtcsARW/Ceew==}
+  '@capacitor/filesystem@8.1.6':
+    resolution: {integrity: sha512-gDSaxJB85Q4Iy0Ot4Qd/i8bCFK+qkT6RDQdr1Mv51UgWvHJQHXw+kzGP8wniBklakOor4Gh/6r4rEEFd0U+6Ww==}
     peerDependencies:
-      '@capacitor/core': '>=7.0.0'
+      '@capacitor/core': '>=8.0.0'
 
   '@capacitor/synapse@1.0.4':
     resolution: {integrity: sha512-/C1FUo8/OkKuAT4nCIu/34ny9siNHr9qtFezu4kxm6GY1wNFxrCFWjfYx5C1tUhVGz3fxBABegupkpjXvjCHrw==}
@@ -269,11 +269,11 @@ packages:
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
 
-  '@microbit/capacitor-community-nordic-dfu@7.0.0-microbit.4':
-    resolution: {integrity: sha512-ffCmbAqvBrd6kSyNu80wh51LlBfoy3UbWsMUjnPHYlTKh/tthi5efDbuRBJUfT2E/4ZznrAPN2wuwLMBcah/CA==}
-    engines: {node: '>=20.0.0'}
+  '@microbit/capacitor-community-nordic-dfu@8.0.0-microbit.3':
+    resolution: {integrity: sha512-QX0R9NZ0VZeJJcoFOpy1Ee2B996zoor7/NxN3aeD461m42EdZNXSnVoNP2q7bt3xrjTLjLocsPCD2p1cQtd1eA==}
+    engines: {node: '>=22.0.0'}
     peerDependencies:
-      '@capacitor/core': ^7.0.0
+      '@capacitor/core': '>=8.0.0'
 
   '@microbit/makecode-embed@0.7.5':
     resolution: {integrity: sha512-G9jm+I4AWuz/VwaQxMJIBa9UedbM+cMCoSSkHK6etGbr6yywC+lWcbPDGM1SZZoDvkfYq4Lh2pzL6d3rU+Eb9w==}
@@ -281,19 +281,16 @@ packages:
       react: '>=17.0.2'
       react-dom: '>=17.0.2'
 
-  '@microbit/microbit-connection@1.0.0-beta.1':
-    resolution: {integrity: sha512-mD0UakRjwYgXHbQd2XOF55EX2dWWoNCr401zpLNDP9BBAoSe5egwh/lkOhy2/65SbQkk5YfmmeMPAa+pl04dEw==}
+  '@microbit/microbit-connection@1.0.3':
+    resolution: {integrity: sha512-T0G2qyFKgV3KJQsqIydwiNguTc2oxr4AZYZcE4vK318BcTpYsEmV8R3sPp53sXirnyLpfFPjOmQNacaXo9Vuaw==}
     peerDependencies:
-      '@capacitor-community/bluetooth-le': ^7.3.0
-      '@capacitor/core': ^7.4.4
-      '@capacitor/filesystem': ^7.1.6
-      '@microbit/capacitor-community-nordic-dfu': v7.0.0-microbit.4
+      '@capacitor-community/bluetooth-le': ^8.0.0
+      '@capacitor/core': ^8.0.0
+      '@capacitor/filesystem': ^8.0.0
+      '@microbit/capacitor-community-nordic-dfu': ^8.0.0-microbit.3
 
-  '@microbit/microbit-universal-hex@0.2.2':
-    resolution: {integrity: sha512-qyFt8ATgxAyPkNz9Yado4HXEeCctwP/8L1/v2hFLeVUqw/HFqVqV4piJbqRMmyOefMcQ9OyVPhLXjtbKn9063Q==}
-    engines: {node: '>=8.5', npm: '>=6.0', yarn: ^1.0}
-    peerDependencies:
-      tslib: '>=1.11.1'
+  '@microbit/microbit-universal-hex@0.3.1':
+    resolution: {integrity: sha512-Fxvm1ZtHLhPQ8OnnqU+DJykbvaFPGDB3R1+lk/6XEihITnurndWZfoycs4nm8pMsgwROn1yN2/pljcAI1e8YDA==}
 
   '@rollup/rollup-android-arm-eabi@4.70.2':
     resolution: {integrity: sha512-t2ZuK7AkeKqvSJFy2O48RnHVSCap7dx8B6F4WX31qNixIzjA5W/6y8biD/TYzQIUS1RGXULS9aN/QTladNYvBg==}
@@ -469,6 +466,9 @@ packages:
 
   '@types/web-bluetooth@0.0.21':
     resolution: {integrity: sha512-oIQLCGWtcFZy2JW77j9k8nHzAOpqMHLQejDA48XXMWH6tjCQHz5RCFz1bzsmROyL6PUm+LLnUiI4BCn221inxA==}
+
+  '@types/web-bluetooth@0.0.22':
+    resolution: {integrity: sha512-4O7kU0Ut0irZvFyk3EvgDrzFYBQI80Puhkb65I7eV6WTZX4iOo5zoDrEfjDBRB7x5Stz31csoHO4hAjSiRTALw==}
 
   acorn@8.16.0:
     resolution: {integrity: sha512-UVJyE9MttOsBQIDKw1skb9nAwQuR5wuGD3+82K6JgJlm/Y+KI92oNsMNGZCYdDsVtRHSak0pcV5Dno5+4jh9sw==}
@@ -724,18 +724,18 @@ snapshots:
       - '@internationalized/date'
       - '@sveltejs/kit'
 
-  '@capacitor-community/bluetooth-le@7.3.2(@capacitor/core@7.6.2)':
+  '@capacitor-community/bluetooth-le@8.4.0(@capacitor/core@8.7.1)':
     dependencies:
-      '@capacitor/core': 7.6.2
+      '@capacitor/core': 8.7.1
       '@types/web-bluetooth': 0.0.20
 
-  '@capacitor/core@7.6.2':
+  '@capacitor/core@8.7.1':
     dependencies:
       tslib: 2.8.1
 
-  '@capacitor/filesystem@7.1.8(@capacitor/core@7.6.2)':
+  '@capacitor/filesystem@8.1.6(@capacitor/core@8.7.1)':
     dependencies:
-      '@capacitor/core': 7.6.2
+      '@capacitor/core': 8.7.1
       '@capacitor/synapse': 1.0.4
 
   '@capacitor/synapse@1.0.4': {}
@@ -852,9 +852,9 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.5.5
 
-  '@microbit/capacitor-community-nordic-dfu@7.0.0-microbit.4(@capacitor/core@7.6.2)':
+  '@microbit/capacitor-community-nordic-dfu@8.0.0-microbit.3(@capacitor/core@8.7.1)':
     dependencies:
-      '@capacitor/core': 7.6.2
+      '@capacitor/core': 8.7.1
 
   '@microbit/makecode-embed@0.7.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
@@ -862,22 +862,18 @@ snapshots:
       react-dom: 19.3.1(react@19.3.1)
       tslib: 2.8.1
 
-  '@microbit/microbit-connection@1.0.0-beta.1(patch_hash=3a3e1b01d7b3448faecf48d5d65f9a94e8d2261f2c912c26b1b14f4411d84f5d)(@capacitor-community/bluetooth-le@7.3.2(@capacitor/core@7.6.2))(@capacitor/core@7.6.2)(@capacitor/filesystem@7.1.8(@capacitor/core@7.6.2))(@microbit/capacitor-community-nordic-dfu@7.0.0-microbit.4(@capacitor/core@7.6.2))(tslib@2.8.1)':
+  '@microbit/microbit-connection@1.0.3(patch_hash=8d9aea16c0bc498112c259b8888f3614ba1a97d97dc3e3343955f63466b4327b)(@capacitor-community/bluetooth-le@8.4.0(@capacitor/core@8.7.1))(@capacitor/core@8.7.1)(@capacitor/filesystem@8.1.6(@capacitor/core@8.7.1))(@microbit/capacitor-community-nordic-dfu@8.0.0-microbit.3(@capacitor/core@8.7.1))':
     dependencies:
-      '@capacitor-community/bluetooth-le': 7.3.2(@capacitor/core@7.6.2)
-      '@capacitor/core': 7.6.2
-      '@capacitor/filesystem': 7.1.8(@capacitor/core@7.6.2)
-      '@microbit/capacitor-community-nordic-dfu': 7.0.0-microbit.4(@capacitor/core@7.6.2)
-      '@microbit/microbit-universal-hex': 0.2.2(tslib@2.8.1)
+      '@capacitor-community/bluetooth-le': 8.4.0(@capacitor/core@8.7.1)
+      '@capacitor/core': 8.7.1
+      '@capacitor/filesystem': 8.1.6(@capacitor/core@8.7.1)
+      '@microbit/capacitor-community-nordic-dfu': 8.0.0-microbit.3(@capacitor/core@8.7.1)
+      '@microbit/microbit-universal-hex': 0.3.1
       '@types/w3c-web-usb': 1.0.14
-      '@types/web-bluetooth': 0.0.20
+      '@types/web-bluetooth': 0.0.22
       nrf-intel-hex: 1.4.0
-    transitivePeerDependencies:
-      - tslib
 
-  '@microbit/microbit-universal-hex@0.2.2(tslib@2.8.1)':
-    dependencies:
-      tslib: 2.8.1
+  '@microbit/microbit-universal-hex@0.3.1': {}
 
   '@rollup/rollup-android-arm-eabi@4.70.2':
     optional: true
@@ -993,6 +989,8 @@ snapshots:
   '@types/web-bluetooth@0.0.20': {}
 
   '@types/web-bluetooth@0.0.21': {}
+
+  '@types/web-bluetooth@0.0.22': {}
 
   acorn@8.16.0: {}
 

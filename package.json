@@ -35,7 +35,7 @@
   "peerDependencies": {
     "@calliope-edu/ui": ">=0.1.0 <1.0.0",
     "@microbit/makecode-embed": "*",
-    "@microbit/microbit-connection": "1.0.0-beta.1",
+    "@microbit/microbit-connection": "1.0.3",
     "svelte": "^5.0.0"
   },
   "peerDependenciesMeta": {
@@ -45,11 +45,11 @@
   },
   "devDependencies": {
     "@calliope-edu/ui": "github:calliope-edu/calliope-ui#v0.1.0",
-    "@capacitor-community/bluetooth-le": "^7.3.0",
-    "@capacitor/core": "^7.4.4",
-    "@capacitor/filesystem": "^7.1.6",
-    "@microbit/capacitor-community-nordic-dfu": "v7.0.0-microbit.4",
-    "@microbit/microbit-connection": "1.0.0-beta.1",
+    "@capacitor-community/bluetooth-le": "^8.4.0",
+    "@capacitor/core": "^8.7.1",
+    "@capacitor/filesystem": "^8.1.6",
+    "@microbit/capacitor-community-nordic-dfu": "8.0.0-microbit.3",
+    "@microbit/microbit-connection": "1.0.3",
     "@sveltejs/vite-plugin-svelte": "^6.2.4",
     "svelte": "^5.41.0",
     "svelte-check": "^4.7.7",
@@ -61,7 +61,7 @@
   },
   "pnpm": {
     "patchedDependencies": {
-      "@microbit/microbit-connection@1.0.0-beta.1": "patches/@microbit__microbit-connection@1.0.0-beta.1.patch"
+      "@microbit/microbit-connection@1.0.3": "patches/@microbit__microbit-connection@1.0.3.patch"
     }
   },
   "dependencies": {
