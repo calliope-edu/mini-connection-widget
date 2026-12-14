@@ -24,3 +24,9 @@
   passes against the new release.
 - `pnpm test` renders the UI against stand-ins (`test/ui-stub/`); `pnpm check` (svelte-check)
   type-checks `src/` against the real calliope-ui. Run both.
+
+## Demo pages
+
+- Demo pages use the shared Calliope demo design from calliope-campus's `.obeya/` (`theme.css`,
+  `fonts/`, `calliope-mark.svg`) instead of a design of their own. This repository's `.obeya/`
+  holds an unchanged copy of it.
