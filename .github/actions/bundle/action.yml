@@ -4,7 +4,7 @@ description: >
   see src/bundle/index.ts) at a given ref of this repository and copies it into
   an editor's build output, for editors that serve the widget next to themselves
   (the Blocks editor, the MicroPython editor). Built in the widget's own pnpm
-  install, so its patched @microbit/microbit-connection is the one inside.
+  install, so Calliope's @microbit/microbit-connection fork is the one inside.
 
   Usage in an editor's build workflow:
 

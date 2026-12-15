@@ -4,18 +4,28 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
-patchedDependencies:
-  '@microbit/microbit-connection@1.0.3':
-    hash: 8d9aea16c0bc498112c259b8888f3614ba1a97d97dc3e3343955f63466b4327b
-    path: patches/@microbit__microbit-connection@1.0.3.patch
-
 importers:
 
   .:
     dependencies:
+      '@capacitor-community/bluetooth-le':
+        specifier: ^8.4.0
+        version: 8.4.0(@capacitor/core@8.7.1)
+      '@capacitor/core':
+        specifier: ^8.7.1
+        version: 8.7.1
+      '@capacitor/filesystem':
+        specifier: ^8.1.6
+        version: 8.1.6(@capacitor/core@8.7.1)
+      '@microbit/capacitor-community-nordic-dfu':
+        specifier: 8.0.0-microbit.3
+        version: 8.0.0-microbit.3(@capacitor/core@8.7.1)
       '@microbit/makecode-embed':
         specifier: '*'
         version: 0.7.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@microbit/microbit-connection':
+        specifier: github:calliope-edu/mini-connection#ba294ffdfa702fe342bf48b2dfad35c4c7b4620e&path:/packages/microbit-connection
+        version: https://codeload.github.com/calliope-edu/mini-connection/tar.gz/ba294ffdfa702fe342bf48b2dfad35c4c7b4620e#path:/packages/microbit-connection(@capacitor-community/bluetooth-le@8.4.0(@capacitor/core@8.7.1))(@capacitor/core@8.7.1)(@capacitor/filesystem@8.1.6(@capacitor/core@8.7.1))(@microbit/capacitor-community-nordic-dfu@8.0.0-microbit.3(@capacitor/core@8.7.1))
       '@types/w3c-web-usb':
         specifier: ^1.0.14
         version: 1.0.14
@@ -29,21 +39,6 @@ importers:
       '@calliope-edu/ui':
         specifier: github:calliope-edu/calliope-ui#v0.1.0
         version: https://codeload.github.com/calliope-edu/calliope-ui/tar.gz/88182e09e92c07637e530cf6ddd2b8eca50d946f(@internationalized/date@3.12.4)(svelte@5.55.7)
-      '@capacitor-community/bluetooth-le':
-        specifier: ^8.4.0
-        version: 8.4.0(@capacitor/core@8.7.1)
-      '@capacitor/core':
-        specifier: ^8.7.1
-        version: 8.7.1
-      '@capacitor/filesystem':
-        specifier: ^8.1.6
-        version: 8.1.6(@capacitor/core@8.7.1)
-      '@microbit/capacitor-community-nordic-dfu':
-        specifier: 8.0.0-microbit.3
-        version: 8.0.0-microbit.3(@capacitor/core@8.7.1)
-      '@microbit/microbit-connection':
-        specifier: 1.0.3
-        version: 1.0.3(patch_hash=8d9aea16c0bc498112c259b8888f3614ba1a97d97dc3e3343955f63466b4327b)(@capacitor-community/bluetooth-le@8.4.0(@capacitor/core@8.7.1))(@capacitor/core@8.7.1)(@capacitor/filesystem@8.1.6(@capacitor/core@8.7.1))(@microbit/capacitor-community-nordic-dfu@8.0.0-microbit.3(@capacitor/core@8.7.1))
       '@sveltejs/vite-plugin-svelte':
         specifier: ^6.2.4
         version: 6.2.4(svelte@5.55.7)(vite@7.3.8)
@@ -281,8 +276,9 @@ packages:
       react: '>=17.0.2'
       react-dom: '>=17.0.2'
 
-  '@microbit/microbit-connection@1.0.3':
-    resolution: {integrity: sha512-T0G2qyFKgV3KJQsqIydwiNguTc2oxr4AZYZcE4vK318BcTpYsEmV8R3sPp53sXirnyLpfFPjOmQNacaXo9Vuaw==}
+  '@microbit/microbit-connection@https://codeload.github.com/calliope-edu/mini-connection/tar.gz/ba294ffdfa702fe342bf48b2dfad35c4c7b4620e#path:/packages/microbit-connection':
+    resolution: {path: /packages/microbit-connection, tarball: https://codeload.github.com/calliope-edu/mini-connection/tar.gz/ba294ffdfa702fe342bf48b2dfad35c4c7b4620e}
+    version: 1.0.3
     peerDependencies:
       '@capacitor-community/bluetooth-le': ^8.0.0
       '@capacitor/core': ^8.0.0
@@ -862,7 +858,7 @@ snapshots:
       react-dom: 19.3.1(react@19.3.1)
       tslib: 2.8.1
 
-  '@microbit/microbit-connection@1.0.3(patch_hash=8d9aea16c0bc498112c259b8888f3614ba1a97d97dc3e3343955f63466b4327b)(@capacitor-community/bluetooth-le@8.4.0(@capacitor/core@8.7.1))(@capacitor/core@8.7.1)(@capacitor/filesystem@8.1.6(@capacitor/core@8.7.1))(@microbit/capacitor-community-nordic-dfu@8.0.0-microbit.3(@capacitor/core@8.7.1))':
+  '@microbit/microbit-connection@https://codeload.github.com/calliope-edu/mini-connection/tar.gz/ba294ffdfa702fe342bf48b2dfad35c4c7b4620e#path:/packages/microbit-connection(@capacitor-community/bluetooth-le@8.4.0(@capacitor/core@8.7.1))(@capacitor/core@8.7.1)(@capacitor/filesystem@8.1.6(@capacitor/core@8.7.1))(@microbit/capacitor-community-nordic-dfu@8.0.0-microbit.3(@capacitor/core@8.7.1))':
     dependencies:
       '@capacitor-community/bluetooth-le': 8.4.0(@capacitor/core@8.7.1)
       '@capacitor/core': 8.7.1
