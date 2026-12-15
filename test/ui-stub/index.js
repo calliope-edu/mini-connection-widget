@@ -29,3 +29,4 @@ export { default as Tab } from './Tab.svelte';
 export { default as TextField } from './Leaf.svelte';
 export { default as SegmentedControl } from './Leaf.svelte';
 export { default as MenuRadioItem } from './Leaf.svelte';
+export { default as Switch } from './Leaf.svelte';

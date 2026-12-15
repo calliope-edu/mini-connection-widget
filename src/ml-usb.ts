@@ -178,6 +178,15 @@ function checkLinks(): void {
   }
 }
 
+/**
+ * Forget a link's stream at once, as when it drops: the next ML_INFO arms it
+ * afresh. For the simulated mini (simulated-mini.ts), whose program stops
+ * without its link going away.
+ */
+export function resetMlUsb(link: MlUsbLink): void {
+  resetLink(link);
+}
+
 function resetLink(link: MlUsbLink): void {
   const l = links[link];
   l.seq.reset();

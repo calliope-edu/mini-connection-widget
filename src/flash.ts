@@ -25,6 +25,7 @@ import { clearExpectedReboot, connectionError, markExpectedReboot } from './conn
 import { showBleOfflineInfo } from './ble-offline-info';
 import { isNativeMode } from './native-bridge';
 import { nativeFlash } from './native-mode';
+import { flashSimulatedMini, isSimulatedMiniActive } from './simulated-mini';
 
 /**
  * Flash-dispatcher log. Routes through appendLog, which mirrors info/error to
@@ -123,6 +124,9 @@ async function flashDispatch(
   preferredTransport?: CalliopeTransport,
   opts: FlashOptions = {},
 ): Promise<void> {
+  // The simulated mini (dev mode) holds the USB link: it takes every flash.
+  if (isSimulatedMiniActive()) return flashSimulatedMini(hex, name, opts.forceFullDfu);
+
   let s = getState();
 
   // Whether BLE may be used as a flash transport this run. When off (the
