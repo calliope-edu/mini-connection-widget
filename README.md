@@ -200,7 +200,9 @@ mini:
 - The ML data program streams real serial frames (MOTION every 20 ms, BUTTON,
   ML_INFO every second) through `onMlDataFrame`, so Campus relays them to the
   KI-Training trainer as from a real mini.
-- `getRunningProgramType` and `programType` report the simulated program.
+- `getRunningProgramType` and `programType` report the simulated program. The
+  Blocks runtime and other programs are only reported: they run nothing and
+  answer nothing, so the Blocks editor gets no sensor values from it.
 
 The panel plugs its cable in and out, switches its program, moves it (still,
 shake, circle) and presses its buttons. Bluetooth is not simulated. The
