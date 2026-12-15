@@ -54,23 +54,16 @@ local checkout (`link:`), or a vendored copy. With pnpm:
     // peerDependencies range (>=0.1.0 <1.0.0), or a commit on its
     // calliope-main from v0.1.0 on.
     "@calliope-edu/ui":
-      "github:calliope-edu/calliope-ui#v0.1.0",
-    "@capacitor-community/bluetooth-le": "^7.3.0",
-    "@capacitor/core": "^7.4.4",
-    "@capacitor/filesystem": "^7.1.6",
-    "@microbit/capacitor-community-nordic-dfu": "v7.0.0-microbit.4",
-    "@microbit/microbit-connection": "1.0.0-beta.1"
-  },
-  "pnpm": {
-    "patchedDependencies": {
-      // Copy the patch out of this repo's patches/ into your own patches/.
-      // A path into the widget checkout only resolves when it is a sibling.
-      "@microbit/microbit-connection@1.0.0-beta.1":
-        "patches/@microbit__microbit-connection@1.0.0-beta.1.patch"
-    }
+      "github:calliope-edu/calliope-ui#v0.1.0"
   }
 }
 ```
+
+That is all: the widget brings `@microbit/microbit-connection` (Calliope's
+fork, see [microbit-connection](#microbit-connection)) and the Capacitor
+packages it needs as its own dependencies. The app neither pins nor patches
+them. Its code imports everything through the widget, so it needs no copy of
+its own; an app that did would get upstream's unpatched release.
 
 ### calliope-ui (the UI's look)
 
@@ -398,7 +391,7 @@ it) or any target (`{ post }`). `BlocksRuntimeBanner` is Campus's
 For editors that are not Svelte apps on their own address (the Blocks editor
 in scratch-gui, the MicroPython editor): `pnpm build:bundle` writes
 `dist/bundle/connection-widget.js`, one script with Svelte, calliope-ui and the
-patched microbit-connection inside and its styles injected by itself
+Calliope's microbit-connection fork inside and its styles injected by itself
 (calliope-ui's `--cui-` tokens and the components' scoped styles; nothing
 that restyles the page). It defines `window.CalliopeConnectionWidget`
 (`src/bundle/index.ts`):
@@ -417,56 +410,66 @@ them has the widget. Their build workflows get it from the composite action
 `.github/actions/bundle` (`with: { ref, path }`, output `commit`), which
 builds it in this repository's own install.
 
-## Patches
+## microbit-connection
 
-A single `pnpm patch` on top of `@microbit/microbit-connection` carries four
-Calliope-specific fixes. Patch file:
-[`patches/@microbit__microbit-connection@1.0.0-beta.1.patch`](./patches).
+The widget runs on Calliope's fork of
+[`@microbit/microbit-connection`](https://github.com/microbit-foundation/microbit-connection),
+[calliope-edu/mini-connection](https://github.com/calliope-edu/mini-connection):
+upstream's release (now 1.0.3) on its branch `calliope-main`, with Calliope's
+changes as commits on top and the library's build committed. `package.json`
+names it as a regular dependency, by commit:
 
-| Patch | Why |
+```json
+"@microbit/microbit-connection": "github:calliope-edu/mini-connection#<sha>&path:/packages/microbit-connection"
+```
+
+**Why a fork and not a patch.** Until 1.0.3 the widget carried a `pnpm patch`
+and asked every app to copy it, because pnpm applies `patchedDependencies`
+only from the root project and the library was a peer dependency. The copies
+drifted apart (Teachable Machine's still decoded USB serial with
+`TextDecoder("iso-8859-1")`, long after the widget had fixed that). With the
+fork as the widget's own dependency there is one patched library for every
+app, Campus, Teachable Machine and the prebuilt bundle alike; nothing to copy.
+A fork also holds the changes as reviewable commits that go upstream as pull
+requests one by one, and matches how Calliope's other library forks
+(scratch-vm, makecode-embed) work (plan: `docs/design/2026-editor-channels.md`
+in calliope-campus, "Library forks").
+
+Why it installs reliably: the fork commits `packages/microbit-connection/build`
+and its package has no lifecycle scripts, so pnpm only downloads the commit's
+tarball from codeload.github.com and takes the package from that path; nothing
+is built on install. The lockfile records that tarball, so
+`pnpm install --frozen-lockfile` works in plain clones and in CI. The
+`path:` part of the specifier needs pnpm (9 or newer); the widget and the apps
+using it all install with pnpm.
+
+The changes the fork carries (each one commit on `calliope-main`):
+
+| Change | Why |
 |---|---|
-| Segger J-Link VID/PID in USB picker defaults | Calliope mini 1/2 ship J-Link instead of DAPLink — upstream's hardcoded micro:bit VID/PID would hide them. |
-| `Calliope mini` namePrefix in BLE picker | Upstream only lists `BBC micro:bit` and `uBit`. |
-| `partialFlashing` UUID in BLE optionalServices | Web Bluetooth requires every service to be declared at `requestDevice` time; upstream omits the partial-flashing UUID. |
-| Lenient `getBoardVersion` | Upstream throws on any model number that isn't `BBC micro:bit`/`BBC micro:bit v2`. Calliope reports `Calliope mini V2`/`V3`. Patched to accept `calliope mini` / `v2` substrings and default to `V2` on unknown strings. |
+| Segger J-Link VID/PID in the WebUSB filters | The Calliope mini 2.0 and 2.1 carry J-Link instead of DAPLink; upstream's micro:bit VID/PID alone hides them. |
+| `Calliope mini` name prefix in the Bluetooth picker | Upstream lists only `BBC micro:bit` and `uBit`. |
+| Lenient `getBoardVersion` | Upstream throws on any model number but `BBC micro:bit`/`BBC micro:bit v2`; the Calliope mini reports `Calliope mini V2`/`V3`. Accepts `calliope mini` and `v2`, takes V2 for unknown ones. |
+| `partialFlashing` in the Bluetooth `optionalServices` (upstream PR prepared) | Web Bluetooth grants only the services declared at `requestDevice`. |
+| DAPLink serial byte for byte (`usb/daplink.ts`) | Reads map each byte to one char code (Latin-1); UTF-8 turned `0xFF`, the start of every Blocks frame, into U+FFFD. `serialWrite` also takes a `Uint8Array` and sends it unchanged. The prepared upstream PR solves this differently (a `bytes` field); the widget moves to it once it lands. |
+| Reset after a partial flash always runs (upstream PR prepared) | Upstream skipped it when `reinit` or restarting serial threw, leaving the board halted with a dark display. Errors are logged and rethrown when the flash itself succeeded. |
+| Verified partial flash (upstream PR prepared) | Pages that did not stick are flashed again (two more rounds), then it throws so the caller falls back to a full flash. |
+| Progress `1` means done | Full flash reports `1` after `FLASH_CLOSE`/`FLASH_RESET`, partial flash after verification and UICR. |
 
-Generic improvements that don't depend on Calliope hardware are PR
-candidates for upstream rather than patches; the patch set should shrink
-over time.
+### Changing or updating microbit-connection
 
-### Updating the upstream lib
+1. In the fork: branch off `calliope-main`, change `packages/microbit-connection/src`,
+   run `npm run build:lib` and commit `build/` with the change (its CI checks
+   they match). For a new upstream release, merge its tag (`git merge vX.Y.Z`),
+   resolve, rebuild. Merge into `calliope-main`.
+2. Here: put the new `calliope-main` commit into the specifier in
+   `package.json`, `pnpm install`, test, commit `package.json` and the
+   lockfile. If upstream's peer dependencies (Capacitor) moved, move the
+   widget's Capacitor dependencies with them.
+3. The apps take it with the next widget pin; they change nothing themselves.
 
-A walkthrough — happy path first, conflicts at the bottom.
-
-1. **Diff first.** Locally clone `microbit-foundation/microbit-connection`
-   (or use GitHub's compare view) and check whether the new release touches
-   any of the files we patch: `build/*/usb/connection.js`,
-   `build/*/bluetooth/connection.js`,
-   `build/*/bluetooth/services/device-information-service.js`.
-
-2. **Bump the version string.** A single find-and-replace over both
-   `package.json` files swaps the dep version *and* the
-   `patchedDependencies` key (the key embeds the version too).
-
-3. **Rename the patch file** so its filename tracks the new version. The
-   README references it by name in one place — same find-and-replace
-   catches it. Use `git mv` so history is preserved.
-
-4. **`pnpm install`** in both projects. pnpm pulls the new tarball, applies
-   the renamed patch, fails loudly if any hunk doesn't apply.
-
-5. **Type-check, commit, push.**
-
-If `pnpm install` reports a hunk failure (upstream changed a file we
-patch):
-
-1. `pnpm patch @microbit/microbit-connection@<new-version>` extracts a
-   fresh editable copy. pnpm fuzzy-applies hunks where it can and leaves
-   `.rej` files for the conflicts.
-2. Open the conflicted file(s), merge our edit against the new upstream
-   code by hand.
-3. `pnpm patch-commit <path>` regenerates the patch file.
-4. Resume from step 4 above.
+When upstream merges one of the prepared pull requests, the next upstream
+merge into the fork drops the Calliope commit for it.
 
 ## Branches and releases
 
@@ -524,9 +527,9 @@ checks pass with it.
 2. **Capacitor mobile shells** — ship as iOS/Android apps. Native-bonded
    BLE handles the "macOS can't see Calliope in pairing mode" and "stale
    OS bond after USB flash" pain points the web version works around.
-3. **Upstream PRs** for the generic bits of our patch (configurable name
-   prefixes, configurable USB VID/PID filters, opt-in lenient model-number
-   parsing).
+3. **Upstream PRs** for the generic commits of the microbit-connection fork
+   (configurable name prefixes, configurable USB VID/PID filters, opt-in
+   lenient model-number parsing).
 4. **Read the on-device data log over BLE** — the MicroBit Utility Service
    (`e95d0001…`) already exposes the flash log; the widget just needs a client.
    Protocol + plan written up in
