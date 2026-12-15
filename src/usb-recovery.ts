@@ -30,7 +30,7 @@
  */
 
 import { writable, type Readable } from './store';
-import { calliopeState, getState, type CalliopeState } from './state';
+import { calliopeState, getState, mini2OnUsb, type CalliopeState } from './state';
 import { appendLog } from './log';
 
 export type UsbRecoveryRung = 'none' | 'reconnecting' | 'replug' | 'reload';
@@ -100,7 +100,13 @@ function scheduleAdvance(): void {
 // runs on a `calliopeState` change, so without this an arm fired while BLE is
 // already connected would show a stale banner until the next unrelated tick).
 function recoveryMoot(s: CalliopeState): boolean {
-  return s.usbStatus === 'connected' || s.userDisconnectedUsb || s.bleStatus === 'connected';
+  return s.usbStatus === 'connected'
+    || s.userDisconnectedUsb
+    || s.bleStatus === 'connected'
+    // A Calliope mini 2 came (back) over its own USB path. Without this,
+    // swapping a mini 1/3 for a mini 2 left the ladder running
+    // (reconnecting → replug → reload) while the mini 2 flashed fine.
+    || mini2OnUsb(s);
 }
 
 /**

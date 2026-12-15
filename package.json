@@ -58,6 +58,7 @@
     "@capacitor/filesystem": "^8.1.6",
     "@microbit/capacitor-community-nordic-dfu": "8.0.0-microbit.3",
     "@microbit/microbit-connection": "github:calliope-edu/mini-connection#ba294ffdfa702fe342bf48b2dfad35c4c7b4620e&path:/packages/microbit-connection",
+    "@microbit/microbit-universal-hex": "0.2.2",
     "@types/w3c-web-usb": "^1.0.14",
     "@types/web-bluetooth": "^0.0.21",
     "nrf-intel-hex": "^1.4.0"

@@ -26,6 +26,9 @@ importers:
       '@microbit/microbit-connection':
         specifier: github:calliope-edu/mini-connection#ba294ffdfa702fe342bf48b2dfad35c4c7b4620e&path:/packages/microbit-connection
         version: https://codeload.github.com/calliope-edu/mini-connection/tar.gz/ba294ffdfa702fe342bf48b2dfad35c4c7b4620e#path:/packages/microbit-connection(@capacitor-community/bluetooth-le@8.4.0(@capacitor/core@8.7.1))(@capacitor/core@8.7.1)(@capacitor/filesystem@8.1.6(@capacitor/core@8.7.1))(@microbit/capacitor-community-nordic-dfu@8.0.0-microbit.3(@capacitor/core@8.7.1))
+      '@microbit/microbit-universal-hex':
+        specifier: 0.2.2
+        version: 0.2.2(tslib@2.8.1)
       '@types/w3c-web-usb':
         specifier: ^1.0.14
         version: 1.0.14
@@ -284,6 +287,12 @@ packages:
       '@capacitor/core': ^8.0.0
       '@capacitor/filesystem': ^8.0.0
       '@microbit/capacitor-community-nordic-dfu': ^8.0.0-microbit.3
+
+  '@microbit/microbit-universal-hex@0.2.2':
+    resolution: {integrity: sha512-qyFt8ATgxAyPkNz9Yado4HXEeCctwP/8L1/v2hFLeVUqw/HFqVqV4piJbqRMmyOefMcQ9OyVPhLXjtbKn9063Q==}
+    engines: {node: '>=8.5', npm: '>=6.0', yarn: ^1.0}
+    peerDependencies:
+      tslib: '>=1.11.1'
 
   '@microbit/microbit-universal-hex@0.3.1':
     resolution: {integrity: sha512-Fxvm1ZtHLhPQ8OnnqU+DJykbvaFPGDB3R1+lk/6XEihITnurndWZfoycs4nm8pMsgwROn1yN2/pljcAI1e8YDA==}
@@ -868,6 +877,10 @@ snapshots:
       '@types/w3c-web-usb': 1.0.14
       '@types/web-bluetooth': 0.0.22
       nrf-intel-hex: 1.4.0
+
+  '@microbit/microbit-universal-hex@0.2.2(tslib@2.8.1)':
+    dependencies:
+      tslib: 2.8.1
 
   '@microbit/microbit-universal-hex@0.3.1': {}
 

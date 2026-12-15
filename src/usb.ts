@@ -17,7 +17,8 @@ import {
   type CalliopeStatus,
 } from './state';
 import { appendLog } from './log';
-import { detectCalliopeVersion, downloadHexFile, stripMakeCodeMetadata } from './helpers';
+import { detectCalliopeVersion, downloadHexFile } from './helpers';
+import { jlinkHexImage, usbFlashDataSource } from './usb-flash-data';
 import { awaitMini2FlashChoice } from './mini2-flash-fallback';
 import { connectJLinkSerial } from './web-serial';
 import { friendlyNameFromDeviceId } from './friendly-name';
@@ -637,6 +638,20 @@ async function flashJLinkDevice(device: any, hex: string, name: string): Promise
   // The picked/held device is live — reflect the flash link so the mini 2
   // reads as connected even when the CDC serial was never added.
   setJlinkUsbConnected();
+  // Reduce a Universal Hex to its nRF51 image once, up front: a hex without
+  // one fails the same way on every attempt, so it gets no retry and no
+  // retry/download modal. The image is also what the modal's download saves:
+  // the MINI drive is served by the same J-Link OB firmware, so drag & drop
+  // of a Universal Hex runs into the same limit on old firmware.
+  let image: string;
+  try {
+    image = jlinkHexImage(hex);
+  } catch (err) {
+    const msg = (err as Error)?.message ?? String(err);
+    appendLog({ direction: 'error', text: `J-Link flash: ${msg}` });
+    updateState((s) => ({ ...s, usbError: connectionErrorMessage('usb', msg) }));
+    return 'aborted';
+  }
   const enterFlashState = () => updateState((s) => ({
     ...s,
     flashTransport: 'usb',
@@ -658,7 +673,7 @@ async function flashJLinkDevice(device: any, hex: string, name: string): Promise
   for (;;) {
     try {
       attempts++;
-      await flashViaJLinkMsdImage(device, hex, {
+      await flashViaJLinkMsdImage(device, image, {
         onProgress: (f) => updateState((s) => ({ ...s, flashProgress: Math.round(f * 100) })),
         onLog: (line) => appendLog({ direction: 'info', text: `jlink: ${line}` }),
       });
@@ -686,7 +701,7 @@ async function flashJLinkDevice(device: any, hex: string, name: string): Promise
         continue;
       }
       if (choice === 'download') {
-        downloadHexFile(hex, name);
+        downloadHexFile(image, name);
         return 'aborted';
       }
       updateState((s) => ({ ...s, usbError: connectionError('usb-mini2-jlink') }));
@@ -809,16 +824,22 @@ export async function flashCalliopeViaUsb(hex: string, name: string, opts: UsbFl
     lastFlashName: name,
   }));
 
-  const cleanHex = stripMakeCodeMetadata(hex);
-  appendLog({
-    direction: 'info',
-    text: `Flashing via USB "${name}" (${Math.round(cleanHex.length / 1024)} KB)`,
-  });
+  appendLog({ direction: 'info', text: `Flashing via USB "${name}"` });
 
   // Upstream's `FlashDataSource` is `(boardVersion) => Promise<string|Uint8Array>`.
-  // MakeCode's universal hex already targets both V1 and V2, so we ignore
-  // boardVersion and always return the same hex.
-  const dataSource: FlashDataSource = async () => cleanHex;
+  // A Universal Hex is split into the connected board's image here: the
+  // library's partial flash can't parse the Universal Hex record types and
+  // would fail instead of falling back (see usb-flash-data.ts). The size is
+  // logged after the split, so it is the image that actually gets flashed.
+  const splitSource = usbFlashDataSource(hex);
+  const dataSource: FlashDataSource = async (boardVersion) => {
+    const data = await splitSource(boardVersion);
+    appendLog({
+      direction: 'info',
+      text: `Flash image for ${boardVersion}: ${Math.round(data.length / 1024)} KB`,
+    });
+    return data;
+  };
   const progress: ProgressCallback = applyFlashProgress;
 
   // Pull every serialdata subscriber off the connection before flashing.
