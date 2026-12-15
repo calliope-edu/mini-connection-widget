@@ -30,6 +30,8 @@
   import MiniNamePattern from './MiniNamePattern.svelte';
   import PatternPad from './PatternPad.svelte';
   import CommsPanel from './CommsPanel.svelte';
+  import SimulatedMiniPanel from './SimulatedMiniPanel.svelte';
+  import { simulatedMini } from '../simulated-mini';
 
   type Props = {
     labels?: Partial<ConnectLabels>;
@@ -200,6 +202,8 @@
   // Verbinden is allowed once we have a name to filter by — or always in dev /
   // native mode, where no pattern filter is applied.
   const bleConnectEnabled = $derived(advanced || s.nativeMode || patternComplete);
+  // The simulated mini (dev mode) holds the USB link; it has no Bluetooth.
+  const simulated = $derived($simulatedMini.active);
 
   function fire() { onaction?.(); }
   function doConnectUsb() { fire(); void connectCalliope('usb'); }
@@ -319,6 +323,9 @@
             <Icon name="usb" size="s" />
             {labels.usb}
           </span>
+          {#if simulated}
+            <Badge size="s" tone="info">Simulated</Badge>
+          {/if}
           <span class="badge-action">
             {#if usbConnected}
               <Button size="s" variant="secondary" onclick={doDisconnectUsb} disabled={usbBusy}>
@@ -403,7 +410,7 @@
                 {labels.cancel}
               </Button>
             {:else}
-              <Button size="s" tone="positive" onclick={doConnectBle} disabled={bleBusy || !bleConnectEnabled}>
+              <Button size="s" tone="positive" onclick={doConnectBle} disabled={bleBusy || !bleConnectEnabled || simulated}>
                 {labels.connect}
               </Button>
             {/if}
@@ -412,6 +419,11 @@
       </div>
     {/if}
   </div>
+
+  <!-- Dev-only: a simulated mini in place of a real one on USB. -->
+  {#if advanced && !s.nativeMode && s.usbSupported}
+    <SimulatedMiniPanel />
+  {/if}
 
   {#if anyConnected && transfer && s.status !== 'flashing'}
     <div class="wide-action">

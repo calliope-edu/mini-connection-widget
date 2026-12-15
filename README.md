@@ -183,6 +183,32 @@ clearCalliopeLog(): void
 downloadHexFile(hex: string, name: string): void
 ```
 
+### Simulated mini (dev mode)
+
+With `<ConnectButton advanced>` (Campus: debug mode, `?debug=1` or
+Ctrl+Shift+D) the connection panel offers a **simulated Calliope mini**: a
+mini 3 on USB without hardware, to try a host and its editors without a device.
+While it is on it holds the USB link (a real one is closed first, its
+permission kept), and the widget's own state and API behave as with a real
+mini:
+
+- `calliopeState` shows it connected over USB (`usbDeviceName` "Simulated
+  Calliope mini 3", a fixed friendly name and pattern).
+- `flashCalliope` plays a USB flash (phases, progress); afterwards the mini runs
+  what was flashed: the ML data program for `ml-data-program`, the Blocks
+  runtime for `blocks…` or a forced full flash, an unknown program otherwise.
+- The ML data program streams real serial frames (MOTION every 20 ms, BUTTON,
+  ML_INFO every second) through `onMlDataFrame`, so Campus relays them to the
+  KI-Training trainer as from a real mini.
+- `getRunningProgramType` and `programType` report the simulated program.
+
+The panel plugs its cable in and out, switches its program, moves it (still,
+shake, circle) and presses its buttons. Bluetooth is not simulated. The
+simulation lasts for the tab (sessionStorage) and ends when `advanced` turns
+off. Hosts can drive it with `setSimulatedMiniOn`, `setSimulatedUsb`,
+`setSimulatedProgram`, `setSimulatedMotion`, `pressSimulatedButton` and the
+`simulatedMini` store.
+
 ## Host contract
 
 The Svelte UI is **not** self-mounting. Each modal below is a singleton driven

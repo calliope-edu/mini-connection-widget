@@ -42,6 +42,7 @@ import { isNativeMode } from './native-bridge';
 import { isMlChannel, parseMlInfo, type MlDataInfo } from './ml-frame';
 import { getMlDataInfo, isMlDataRunning } from './ml-usb';
 import { nativeGattRead, nativeGattWrite } from './native-mode';
+import { simulatedProgramInfo } from './simulated-mini';
 
 /** 'ml-data': the ml-trainer's ML data program, recognised over USB only. */
 export type CalliopeProgramType = 'blocks' | 'ml-data' | 'unknown' | 'disconnected';
@@ -406,6 +407,10 @@ function probeJlinkSerial(timeoutMs: number): Promise<CalliopeProgramInfo | null
 export async function getRunningProgramType(
   timeoutMs = 1500,
 ): Promise<CalliopeProgramInfo> {
+  // The simulated mini (dev mode) says what it runs; there is no device to probe.
+  const simulated = simulatedProgramInfo();
+  if (simulated) return simulated;
+
   const { usbOn, bleOn, jlinkSerialOn, jlinkUsbOn } = readState();
   if (!usbOn && !bleOn && !jlinkSerialOn && !jlinkUsbOn) return { type: 'disconnected' };
 

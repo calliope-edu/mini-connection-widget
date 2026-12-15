@@ -20,6 +20,9 @@
    * drag floating window and the embedded comms log. With it off (the
    * default) the panel is a plain dropdown popover, which is what regular
    * users see; hosts opt in (e.g. from a dev-mode flag) to expose them.
+   * It also offers the simulated mini (simulated-mini.ts): a simulation the
+   * tab had on comes back after a reload once `advanced` is on, and turning
+   * `advanced` off ends it.
    *
    * In native (app) mode the whole trigger renders nothing: the host app owns
    * the connection, so there is nothing for the user to connect / disconnect /
@@ -32,7 +35,8 @@
   import { deriveConnectionView, statusLabel } from '../connection-view';
   import ConnectionPanel from './ConnectionPanel.svelte';
   import { connectLabels, mergeLabels, type ConnectLabels } from './labels';
-  import { onMount } from 'svelte';
+  import { setSimulatedMiniOn } from '../connect';
+  import { onMount, untrack } from 'svelte';
 
   import { calliopeMiniMark as calliopeMark } from '../assets/calliope-mini';
 
@@ -75,6 +79,23 @@
     open = $bindable(false),
   }: Props = $props();
   const labels = $derived(mergeLabels(labelsProp, $connectLabels));
+
+  // The simulated mini belongs to dev mode. Hosts often turn `advanced` on
+  // only after mounting (Campus reads its debug flag in the layout's onMount),
+  // so a simulation is resumed when it turns on and ended only when it turns
+  // off after having been on.
+  let advancedSeen = false;
+  $effect(() => {
+    const on = advanced;
+    untrack(() => {
+      if (on) {
+        advancedSeen = true;
+        void setSimulatedMiniOn(true, true);
+      } else if (advancedSeen) {
+        void setSimulatedMiniOn(false);
+      }
+    });
+  });
   const dataTheme = $derived.by(() => {
     const t = theme ?? (appearance === 'light' ? 'light' : 'dark');
     return t === 'inherit' ? undefined : t;

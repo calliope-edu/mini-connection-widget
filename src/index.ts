@@ -86,6 +86,24 @@ export { mini12VersionAskRequest } from './mini12-version-ask';
 export type { Mini12VersionAnswer, Mini12VersionAskRequest } from './mini12-version-ask';
 
 export { connectCalliope, disconnectAndForget } from './connect';
+// Dev mode: a simulated Calliope mini 3 on USB in place of a real one
+// (simulated-mini.ts). <ConnectButton advanced> offers it in its panel; these
+// drive it from a host's own dev tools or tests.
+export { setSimulatedMiniOn } from './connect';
+export {
+  simulatedMini,
+  isSimulatedMiniActive,
+  setSimulatedUsb,
+  setSimulatedProgram,
+  setSimulatedMotion,
+  pressSimulatedButton,
+} from './simulated-mini';
+export type {
+  SimulatedMiniState,
+  SimulatedProgram,
+  SimulatedMotion,
+  SimulatedButton,
+} from './simulated-mini';
 export { flashCalliope } from './flash';
 // BLE-as-flash-transport policy. BLE *comms* is always available; this only
 // gates the flash path + the connection-choice modal's Bluetooth option.
@@ -250,6 +268,7 @@ export { default as Mini12VersionModal } from './ui/Mini12VersionModal.svelte';
 export { default as BleOfflineModal } from './ui/BleOfflineModal.svelte';
 export { default as MiniNamePattern } from './ui/MiniNamePattern.svelte';
 export { default as PatternPad } from './ui/PatternPad.svelte';
+export { default as SimulatedMiniPanel } from './ui/SimulatedMiniPanel.svelte';
 
 export {
   commsEntries,

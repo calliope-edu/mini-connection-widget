@@ -23,6 +23,14 @@ import { showBleOfflineInfo } from './ble-offline-info';
 import { classifyBleError, classifyUsbError } from './connection-errors';
 import { isNativeMode } from './native-bridge';
 import { nativeConnect, nativeDisconnectAndForget } from './native-mode';
+import {
+  hasSimulatedMiniToResume,
+  isSimulatedMiniActive,
+  resumeSimulatedMini,
+  setSimulatedUsb,
+  startSimulatedMini,
+  stopSimulatedMini,
+} from './simulated-mini';
 
 /** Reject with `label` if `p` hasn't settled within `ms`. The underlying
  *  promise keeps running; callers that move on must invalidate its effect
@@ -55,6 +63,12 @@ export async function connectCalliope(
 ): Promise<void> {
   if (isNativeMode()) {
     return nativeConnect(transport);
+  }
+  // The simulated mini (dev mode) holds the USB link and has no Bluetooth.
+  if (isSimulatedMiniActive()) {
+    if (transport === 'usb') setSimulatedUsb(true);
+    else appendLog({ direction: 'info', text: 'Simulated mini: Bluetooth is not simulated, USB only' });
+    return;
   }
   try {
     if (transport === 'ble') {
@@ -284,6 +298,10 @@ export async function connectCalliope(
  */
 export async function disconnectUsbKeepPermission(): Promise<void> {
   if (isNativeMode()) return;
+  if (isSimulatedMiniActive()) {
+    setSimulatedUsb(false);
+    return;
+  }
   await disconnectUsb();
   await disconnectJLinkSerial();
   clearUsbConn();
@@ -305,6 +323,10 @@ export async function disconnectUsbKeepPermission(): Promise<void> {
 export async function disconnectAndForget(transport: CalliopeTransport): Promise<void> {
   if (isNativeMode()) {
     return nativeDisconnectAndForget(transport);
+  }
+  if (transport === 'usb' && isSimulatedMiniActive()) {
+    setSimulatedUsb(false);
+    return;
   }
   if (transport === 'usb') {
     await disconnectUsb();
@@ -341,4 +363,29 @@ export async function disconnectAndForget(transport: CalliopeTransport): Promise
     friendlyName: s.usbStatus === 'connected' ? s.friendlyName : undefined,
   }));
   appendLog({ direction: 'info', text: 'BLE device disconnected and forgotten.' });
+}
+
+/**
+ * Turn the simulated mini (dev mode, simulated-mini.ts) on or off. On, a real
+ * USB link is closed first (its permission kept, so "Verbinden" brings it back
+ * after the simulation without a picker) and the simulated mini takes its
+ * place, plugged in and running the ML data program. With `resume`, only a
+ * simulation this tab had on before a reload comes back. Not in native mode,
+ * where the host app owns the device.
+ */
+export async function setSimulatedMiniOn(on: boolean, resume = false): Promise<void> {
+  if (isNativeMode()) return;
+  if (!on) {
+    stopSimulatedMini();
+    return;
+  }
+  if (isSimulatedMiniActive()) return;
+  if (resume && !hasSimulatedMiniToResume()) return;
+  const s = getState();
+  if (s.flashInProgress) return;
+  if (s.usbStatus === 'connected' || s.usbStatus === 'connecting' || s.jlinkUsbStatus === 'connected' || s.jlinkSerialStatus === 'connected') {
+    await disconnectUsbKeepPermission();
+  }
+  if (resume) resumeSimulatedMini();
+  else startSimulatedMini();
 }
