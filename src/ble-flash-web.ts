@@ -805,12 +805,7 @@ class BluetoothPartialFlashSession {
     // in pairing mode. Reboot+reconnect if currently in application mode.
     if (status.mode !== Mode.Pairing) {
       log('device in application mode — switching to pairing mode');
-      await this.switchToPairingMode(opts.reconnect);
-      status = await this.requestStatus();
-      log(`post-reconnect status: version=${status.version} mode=${status.mode}`);
-      if (status.mode !== Mode.Pairing) {
-        throw new Error('Calliope did not enter pairing mode');
-      }
+      status = await this.switchToPairingMode(opts.reconnect);
     }
 
     // Write data: 4 BLE packets per 64-byte block, ack after each block.
@@ -909,18 +904,19 @@ class BluetoothPartialFlashSession {
     }
   }
 
-  private async openCharacteristic(): Promise<void> {
+  private async openCharacteristic(serviceTimeoutMs = 4000): Promise<void> {
     let service: BluetoothRemoteGATTService;
     try {
       service = await withTimeout(
         this.server.getPrimaryService(PARTIAL_FLASH_SERVICE_UUID),
-        4000,
+        serviceTimeoutMs,
         'getPrimaryService(partial-flashing)',
       );
-    } catch {
+    } catch (err) {
       // Service hidden, or Chrome's GATT call hung on a stale cache. Either
-      // way, surface as ServiceMissing so the outer orchestrator can retry
-      // with a coordinated refresh+reconnect.
+      // way, surface as ServiceMissing so the caller can retry with a
+      // refresh+reconnect. Which of the two it was shows in the log.
+      pfLog(`getPrimaryService(partial-flashing) failed: ${describeError(err)}`);
       throw new BluetoothPartialFlashServiceMissingError();
     }
     const ch = await withTimeout(
@@ -966,14 +962,31 @@ class BluetoothPartialFlashSession {
 
   private waitForResponse(timeoutMs: number, label: string): Promise<Uint8Array> {
     return new Promise<Uint8Array>((resolve, reject) => {
+      const resolver = (data: Uint8Array) => { clearTimeout(t); resolve(data); };
       const t = setTimeout(() => {
-        if (this.pendingResponse) {
-          this.pendingResponse = null;
-          reject(new Error(`timeout waiting for ${label}`));
-        }
+        // Clear only our own resolver: a later request may have taken over.
+        if (this.pendingResponse === resolver) this.pendingResponse = null;
+        reject(new Error(`timeout waiting for ${label}`));
       }, timeoutMs);
-      this.pendingResponse = (data) => { clearTimeout(t); resolve(data); };
+      this.pendingResponse = resolver;
     });
+  }
+
+  /**
+   * Whether the device still answers a STATUS request on the current link
+   * within `timeoutMs`. Used while waiting for a reset to show: a mini that
+   * answers has not restarted.
+   */
+  private async answersStatus(timeoutMs: number): Promise<boolean> {
+    const resp = this.waitForResponse(timeoutMs, 'status-probe');
+    resp.catch(() => undefined);
+    try {
+      await this.writeNoNotify(new Uint8Array([Cmd.Status]));
+      await resp;
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   private async requestStatus(): Promise<PfStatus> {
@@ -1004,88 +1017,174 @@ class BluetoothPartialFlashSession {
     };
   }
 
+  /**
+   * Restart the mini into pairing mode and reconnect to it there. Resolves
+   * with the status read over the new link, once that reports pairing mode.
+   */
   private async switchToPairingMode(
     reconnect: PartialFlashOptions['reconnect'],
-  ): Promise<void> {
+  ): Promise<PfStatus> {
     if (!reconnect) {
       throw new Error('device in application mode — caller must supply reconnect()');
     }
+    const log = pfLog;
+    // A second round covers a reset command that got lost although the link
+    // dropped for another reason: the mini is then back in application mode.
+    for (let round = 1; round <= T.modeSwitchRounds; round++) {
+      await this.resetIntoPairingMode();
+      await this.dispose();
+      await delay(T.rebootMs);
+      await this.reconnectInPairingMode(reconnect);
+      const status = await this.requestStatus();
+      log(`post-reconnect status: version=${status.version} mode=${status.mode}`);
+      if (status.mode === Mode.Pairing) return status;
+      log('device is still in application mode after the reconnect');
+    }
+    throw new Error('Calliope did not enter pairing mode');
+  }
+
+  /**
+   * Send RESET-into-pairing and wait until the link is gone.
+   *
+   * The mini restarts at once, without ending the link (NVIC_SystemReset), so
+   * the browser only notices once the link's supervision timeout has run out:
+   * the mini asks for 4 s, and on Windows it can take longer. Sending the
+   * command again before that went into a link that was already dead; the
+   * disconnect then seemed to answer the second command, and the reconnect
+   * that followed sometimes found no partial-flashing service. So before
+   * sending it again, ask whether the mini still answers: only one that does
+   * never got the command (Chrome reports writes as done that never reached
+   * the device).
+   */
+  private async resetIntoPairingMode(): Promise<void> {
     const device = this.server.device;
     const log = pfLog;
-
-    // Up to three attempts: write the RESET-into-pairing command and wait
-    // for the device to drop the GATT link. Chrome's
-    // writeValueWithoutResponse occasionally returns success for writes the
-    // device never actually processes (stale GATT cache after a previous
-    // mode change), so we retry if the disconnect doesn't follow.
-    let disconnected = false;
-    for (let attempt = 0; attempt < 3 && !disconnected; attempt++) {
-      const waitForDisconnect = oneShotEvent(device, 'gattserverdisconnected', 3500);
-      try {
-        await this.writeNoNotify(new Uint8Array([Cmd.Reset, Mode.Pairing]));
-        log(`reset-into-pairing written (attempt ${attempt + 1})`);
-      } catch (err) {
-        log(`reset-into-pairing write failed: ${(err as Error).message}`);
-      }
-      try {
-        await waitForDisconnect.promise;
-        disconnected = !device.gatt?.connected;
-        if (disconnected) {
-          log('device acknowledged reset by disconnecting');
-          break;
+    let dropped = false;
+    const onDrop = () => { dropped = true; };
+    device.addEventListener('gattserverdisconnected', onDrop);
+    const gone = () => dropped || !device.gatt?.connected;
+    try {
+      for (let attempt = 1; attempt <= T.resetAttempts; attempt++) {
+        const writtenAt = Date.now();
+        const since = () => `${Date.now() - writtenAt} ms`;
+        try {
+          await this.writeNoNotify(new Uint8Array([Cmd.Reset, Mode.Pairing]));
+          log(`reset-into-pairing written (attempt ${attempt})`);
+        } catch (err) {
+          log(`reset-into-pairing write failed: ${(err as Error).message}`);
         }
-        log('disconnect event fired but gatt still reports connected');
-      } catch {
-        log('no disconnect within 3.5 s — retrying reset command');
-      } finally {
-        waitForDisconnect.cancel();
+        if (await waitUntil(gone, T.resetDisconnectMs)) {
+          log(`device acknowledged reset by disconnecting after ${since()}`);
+          return;
+        }
+        if (await this.answersStatus(T.resetProbeMs)) {
+          if (gone()) {
+            log(`device disconnected after ${since()}`);
+            return;
+          }
+          log(`device still answers ${since()} after the reset command — sending it again`);
+          continue;
+        }
+        log(`device stopped answering — waiting for the browser to notice the dropped link`);
+        if (await waitUntil(gone, Math.max(0, T.linkLossMs - (Date.now() - writtenAt)))) {
+          log(`device disconnected after ${since()}`);
+          return;
+        }
+        // The mini is restarting, but the browser still holds the old link.
+        // Drop it ourselves so the reconnect starts afresh.
+        log(`no disconnect after ${since()} although the device stopped answering — dropping the link`);
+        try { device.gatt?.disconnect(); } catch { /* already gone */ }
+        return;
+      }
+      throw new Error(
+        `Calliope did not switch to pairing mode (it still answered after ${T.resetAttempts} reset commands)`,
+      );
+    } finally {
+      device.removeEventListener('gattserverdisconnected', onDrop);
+    }
+  }
+
+  /**
+   * Reconnect after the restart and open the partial-flashing service. The
+   * service may not show on the first link after the restart (discovery that
+   * hangs or comes back without it); then drop that link, wait, and connect
+   * again, a few times, before giving up. Each try is cheap next to the full
+   * DFU that giving up leads to.
+   */
+  private async reconnectInPairingMode(
+    reconnect: NonNullable<PartialFlashOptions['reconnect']>,
+  ): Promise<void> {
+    const log = pfLog;
+    let lastErr: unknown = null;
+    for (let i = 0; i < T.serviceTries.length; i++) {
+      if (i > 0) {
+        const wait = T.serviceTries[i];
+        log(`reconnecting again in ${wait} ms (try ${i + 1}/${T.serviceTries.length})`);
+        await this.dispose();
+        try { this.server.disconnect(); } catch { /* already gone */ }
+        await delay(wait);
+      }
+      const startedAt = Date.now();
+      const server = await reconnect();
+      if (!server) {
+        throw new Error('reconnect callback did not produce a new GATT server');
+      }
+      this.server = server;
+      const connectedAt = Date.now();
+      try {
+        await this.openCharacteristic(T.serviceTimeoutMs);
+        log(
+          `partial-flashing service open ${Date.now() - connectedAt} ms after the reconnect` +
+          ` (connect took ${connectedAt - startedAt} ms)`,
+        );
+        return;
+      } catch (err) {
+        if (!isRetryableFlashError(err)) throw err;
+        lastErr = err;
+        log(`no partial-flashing service on the new link: ${(err as Error).message}`);
       }
     }
-    if (!disconnected) {
-      throw new Error('Calliope did not switch to pairing mode (no disconnect after 3 attempts)');
-    }
-
-    await this.dispose();
-    await delay(1200);
-
-    const newServer = await reconnect();
-    if (!newServer) {
-      throw new Error('reconnect callback did not produce a new GATT server');
-    }
-    this.server = newServer;
-    await this.openCharacteristic();
+    throw lastErr ?? new BluetoothPartialFlashServiceMissingError();
   }
 }
 
-// ---- Utilities -------------------------------------------------------------
+/**
+ * Timings of the switch into pairing mode. Exported for the tests, which
+ * shorten them; nothing else changes them.
+ * @internal
+ */
+export const pairingSwitchTimings = {
+  /** Rounds of reset + reconnect until the mini reports pairing mode. */
+  modeSwitchRounds: 2,
+  /** Reset commands sent while the mini still answers on the old link. */
+  resetAttempts: 3,
+  /** How long a reset gets to show as a disconnect before we look closer. */
+  resetDisconnectMs: 3500,
+  /** How long a mini that has not restarted takes to answer STATUS. */
+  resetProbeMs: 1500,
+  /**
+   * From the reset command, how long the browser may take to notice the
+   * dropped link (the supervision timeout: 4 s asked by the mini, more where
+   * the central picks its own) before we drop it ourselves.
+   */
+  linkLossMs: 9000,
+  /** Pause after the disconnect, for the mini to come back up. */
+  rebootMs: 1200,
+  /**
+   * Waits before each try to find the partial-flashing service after the
+   * restart: none before the first, then longer ones.
+   */
+  serviceTries: [0, 1500, 3000],
+  /**
+   * How long service discovery may take on a link right after the restart.
+   * The GATT database differs from the one in application mode, so the
+   * browser may have to discover it in full.
+   */
+  serviceTimeoutMs: 8000,
+};
+const T = pairingSwitchTimings;
 
-function oneShotEvent(
-  target: EventTarget,
-  type: string,
-  timeoutMs: number,
-): { promise: Promise<void>; cancel: () => void } {
-  let handler: () => void = () => {};
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  const promise = new Promise<void>((resolve, reject) => {
-    handler = () => {
-      target.removeEventListener(type, handler);
-      if (timer) clearTimeout(timer);
-      resolve();
-    };
-    target.addEventListener(type, handler, { once: true });
-    timer = setTimeout(() => {
-      target.removeEventListener(type, handler);
-      reject(new Error(`timeout waiting for ${type}`));
-    }, timeoutMs);
-  });
-  return {
-    promise,
-    cancel: () => {
-      target.removeEventListener(type, handler);
-      if (timer) clearTimeout(timer);
-    },
-  };
-}
+// ---- Utilities -------------------------------------------------------------
 
 function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -1137,4 +1236,19 @@ function hexFmt(a: Uint8Array): string {
 
 function delay(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
+}
+
+/** Poll `cond` until it holds (true) or `timeoutMs` have passed (false). */
+async function waitUntil(cond: () => boolean, timeoutMs: number, pollMs = 50): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    if (cond()) return true;
+    if (Date.now() >= deadline) return false;
+    await delay(Math.min(pollMs, Math.max(0, deadline - Date.now())));
+  }
+}
+
+function describeError(err: unknown): string {
+  if (err instanceof Error) return err.name && err.name !== 'Error' ? `${err.name}: ${err.message}` : err.message;
+  return String(err);
 }
