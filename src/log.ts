@@ -78,6 +78,17 @@ function messageKind(text: string): string {
   return idx < 0 ? text : text.slice(0, idx);
 }
 
+/**
+ * Why a transfer did not go the way the user asked (Bluetooth fell back to
+ * USB, say). Always reaches the browser console, also where the mirror is off:
+ * otherwise a report from a user shows only the fallback, never its reason.
+ */
+export function logFallback(text: string): void {
+  appendLog({ direction: 'info', text });
+  // eslint-disable-next-line no-console
+  if (mirrorMode === 'off') console.warn(`[calliope] ${text}`);
+}
+
 export function appendLog(entry: Omit<CalliopeLogEntry, 'time' | 'id' | 'count'>): void {
   mirrorToConsole(entry.direction, entry.text);
   _log.update((arr) => {
