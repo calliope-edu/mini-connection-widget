@@ -311,7 +311,7 @@ at all.
 | 3 | Partial flash sends 180 KB | widget | cost of a deliberate choice |
 | 4 | ML data program from USB → MakeCode 9 ends at the USB prompt | widget, PR #31 | bug, fixed in the PR |
 | 5 | Program with touch pins can hang after a full flash | – | not reproduced with v9: belongs to our own bootloader builds |
-| 6 | Mini 1/2: no full flash from the browser | v9 build target for mini 1/2 | bug for browsers |
+| 6 | Mini 1/2: no Bluetooth flash from the browser at all | v9 mini 1/2 build, bootloader, widget | bug [measured on a mini 2] |
 | 7 | 244-byte packets drop the link on some PCs | widget handles it | by design |
 | 8 | Invisible or no Bluetooth flash with some project settings | – | by design |
 
@@ -354,12 +354,26 @@ capacitive, started after the full flash and kept running. This fits the micro:b
 same bootloader with a capacitive logo for years. It only matters again if we ship one of our own builds
 without `253bc74`.
 
-**6. Mini 1/2.** v9 builds the mini 1/2 part with the micro:bit target
-(`bbc-microbit-classic-gcc`, lancaster), whose bootloader offers DFU only under `00001530`, which browsers
-block [binary: the mini 1/2 part of the `/alpha` file]. After a USB flash from v9 a browser cannot do a full
-flash on a mini 1/2; partial flash MakeCode → MakeCode might work, not tried (no mini 1/2 here). *Show:*
-mini 2, USB flash from `/alpha`, then Blocks over Bluetooth: USB prompt. *Fix:* the yotta target with the
-repaired bootloader (`calliope-mini-classic-gcc#open_link`, as in 8.2.3).
+**6. Mini 1/2: no Bluetooth flash from the browser.** v9 builds the mini 1/2 part with the micro:bit target
+(`bbc-microbit-classic-gcc`, lancaster). Measured on a mini 2 (J-Link, 2026-12-16), see
+[Repro steps for #6](#repro-steps-for-6). Three separate faults stack up:
+
+- **The bootloader.** A USB flash from v9 puts the stock micro:bit bootloader on the mini. It offers DFU only
+  under `00001530`, which browsers block (the widget gives up after 7 reconnects, USB prompt), and its
+  progress display is drawn for the micro:bit's LED wiring, so a Calliope shows random LEDs. Calliope's
+  bootloader (`e95d1530`, 5×5 progress bar) comes only with Blocks, KI-Training or MakeCode 8.2 files.
+- **The size.** Even with Calliope's bootloader, the v9 mini 1/2 program (119 KB) does not go through: the
+  link drops about 5 s after the start command, while the bootloader erases flash, in Chrome and from Python
+  alike. The KI-Training program (75 KB) passes the same step. Blocks is 89 KB, MicroPython 133 KB. Likely
+  the erase blocks the radio longer than the link may stay silent [assumed]. So a different build target
+  alone will not make v9 work on a mini 2.
+- **The partial flash.** MakeCode 9 → MakeCode 9 on the mini 2: the runtime hash matches, the mini restarts
+  into pairing mode, and then the widget does not reach the partial-flash service (twice), so it falls
+  back to the full flash and the first fault. Cause not found.
+
+The widget adds two faults of its own here: after a drop in the middle of a mini 1/2 DFU, its resume takes the
+mini 3 path ("no DFU service"); and a mini sitting in the bootloader (`DfuTarg`) is not offered in the
+browser's device list, so the user can only recover over USB.
 
 **7. 244-byte packets.** The widget starts the full flash with 244-byte packets; on this PC (Intel adapter)
 the link drops, it reconnects and uses 20 bytes, and remembers that for a week. Costs 6–10 s once. By design;
@@ -414,36 +428,59 @@ Scripted version used here (in `D:/tmp/ble-research`): `chrome/mc9hex.mjs` makes
 
 ### Repro steps for #6
 
-Not run: it needs a Calliope mini 1 or 2, and none is attached here. Expected result from the files and the
-source.
+Run on 2026-12-16 on a Calliope mini 2 (J-Link OB, drive `MINI`), Chrome 159 on Windows, widget from PR #31.
+A Calliope mini 2 is a mini 1/2 for the widget; it asks once whether it is a mini 1 or 2 (answer: 2).
 
-1. Check the file first: download any project from makecode.calliope.cc/alpha. It is a Universal Hex;
-   its mini 1/2 part (section `0x9900`) carries a bootloader whose DFU service is
-   `00001530-1212-efde-1523-785feabcd123` (the stock Nordic UUID) and not Calliope's `e95d1530-…`.
-   [binary: checked for the `/alpha` file of 2026-12-16; `D:/tmp/ble-research/work/hexbl.py <hex>` prints
-   `stockUUID=True webdfu=False`.] For comparison, a Blocks or KI-Training hex prints `webdfu=True`.
-2. Copy that hex to a mini 2 over USB. This replaces the mini's bootloader with the stock one.
-3. Unplug USB, battery on. Open a host with Bluetooth flashing (Campus `?debug=1`), connect over Bluetooth.
-4. Transfer a program from another editor (a Blocks program, or the KI-Training data program), so that a
-   full flash is needed.
+**A. Stock bootloader (the v9 case)**
 
-Expected log: `Detected micro:bit DFU Control service — using mini v1/v2 legacy BLE-DFU (e95d1530)`, the
-mini restarts into its bootloader (name `DfuTarg`), the widget reconnects but finds no `e95d1530` service,
-`BLE-DFU flash failed`, USB prompt. Chrome cannot reach the stock service at all: it is on the
-[Web Bluetooth blocklist](https://github.com/WebBluetoothCG/registries/blob/master/gatt_blocklist.txt).
-The mini then sits in the bootloader with the old program unusable until it is reset or flashed over USB
-[assumed: whether the stock bootloader times out back into the program was not checked].
+1. Without a mini, check the file: download any project from makecode.calliope.cc/alpha. Its mini 1/2 part
+   (Universal Hex section `0x9900`) carries a bootloader with the stock DFU service
+   `00001530-1212-efde-1523-785feabcd123`; `D:/tmp/ble-research/work/hexbl.py <hex>` prints
+   `stockUUID=True webdfu=False`. A Blocks or KI-Training hex prints `webdfu=True`.
+2. Copy the file to the mini 2 over USB. The program runs, is visible over Bluetooth without pairing mode,
+   and offers `e95d93b0` (DFU control) and `e97dd91d` (partial flash). Measured.
+3. In a host with Bluetooth flashing on (Campus `?debug=1`), connect over Bluetooth, choose
+   `Calliope mini [xxxxx]`, transfer a program from another editor, e.g. the KI-Training data program.
+4. Watch the mini: it restarts into the bootloader and **random LEDs** light up (owner's photo).
+5. Widget log: `Detected micro:bit DFU Control service — using mini v1/v2 legacy BLE-DFU (e95d1530)`,
+   then seven `reconnect attempt … failed: … No Services matching UUID e95d1530…`, `BLE-DFU flash failed`,
+   the resume attempt fails with "Kein BLE-DFU-Dienst gefunden", USB prompt. Measured.
+6. Proof of what the bootloader offers (outside the browser, Python is not bound by the blocklist):
+   `work/v1boot.py` enters the bootloader and lists `00001530-1212-efde-1523-785feabcd123` with
+   `00001531/32/34`. Measured.
+7. After about 90 s without a transfer the mini goes back to its program by itself. Measured.
 
-Control: repeat with step 2 done from a Blocks or KI-Training hex, or from MakeCode 8.2.5 (all carry the
-`e95d1530` bootloader). The same transfer should then run through [source].
+**B. Calliope bootloader (control)**
 
-Partial flash MakeCode 9 → MakeCode 9 on a mini 2 does not use the bootloader and may well work; not tried.
+1. Copy the KI-Training data program for mini 1/2 (`calliope-ml-data-dal-*.hex`) to the mini over USB. This
+   brings Calliope's bootloader.
+2. Transfer a MakeCode 9 program over Bluetooth as in A3.
+3. Widget log: bootloader reached on the first attempt (`e95d1530` found), `-> control 01 04` (start), then
+   `!!! GATT disconnected during DFU` about 5 s later; the resume takes the mini 3 path and fails; USB prompt.
+   The mini stays in the bootloader (`DfuTarg`), and the browser's device list does not show it. Measured.
+4. Same with a Python client (`work/legacy_dfu.py <mini 1/2 hex>`): 119 KB program, link lost 4.6 s after the
+   start; the 75 KB KI-Training program: start accepted after 3 s of erasing, all 75200 bytes received.
+   Measured.
 
-Fix: in pxt-calliope v9, build the mini 1/2 variant with
-`calliope-mini-classic-gcc@https://github.com/calliope-mini/target-calliope-mini-classic-gcc#open_link`
-(as 8.2.3–8.2.5 do) instead of the micro:bit target. Check with step 1 (`webdfu=True`), then run steps 2–4
-on a mini 2. This needs a test of the whole mini 1/2 build, not only the bootloader: the micro:bit target
-also sets other things (memory layout, pins), and the v9 programs for mini 1/2 must keep running.
+**C. Partial flash, MakeCode 9 → MakeCode 9**
+
+1. Copy MakeCode 9 program A to the mini 2 over USB.
+2. Transfer MakeCode 9 program B over Bluetooth.
+3. Widget log: runtime hash on the mini equals the file's, MakeCode region `0x34400–0x3bbff`, restart into
+   pairing mode, then twice `Calliope is not exposing the partial-flashing service`, then the full flash,
+   which fails as in A. Measured once.
+
+**What would fix it, in order**
+
+1. v9: build the mini 1/2 part with Calliope's target (`calliope-mini-classic-gcc#open_link`, as 8.2.3–8.2.5),
+   so the Calliope bootloader comes with every USB flash. Check with step A1 (`webdfu=True`), and retest the
+   whole mini 1/2 program, not only the bootloader.
+2. Find out why the link drops while large programs are erased (B4): erase page by page with time for the
+   radio in between, or answer the start command before erasing; or ask for a longer connection timeout.
+   Until then, programs over about 90–100 KB cannot be flashed over Bluetooth on a mini 1/2 [threshold
+   assumed: 89 KB not tried over Bluetooth here, 75 KB worked, 119 KB failed].
+3. Find out why the partial-flash service is not reachable in pairing mode on the mini 2 (C3).
+4. Widget: resume a mini 1/2 DFU on the mini 1/2 path; let the chooser offer `DfuTarg` too.
 
 ## The current case: KI-Training
 
