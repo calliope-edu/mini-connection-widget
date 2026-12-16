@@ -302,6 +302,54 @@ interface ParsedHex {
   dalHash: Uint8Array;
   /** 8-byte MakeCode hash extracted from the hex. */
   makeCodeHash: Uint8Array;
+  /**
+   * Which runtime the image is for. A MakeCode image is streamed only up to
+   * the end of its own data; a MicroPython one writes its whole filesystem
+   * region (see `partialFlashLength`).
+   */
+  kind: 'makecode' | 'micropython';
+}
+
+/**
+ * How many bytes a partial flash streams, from the start of the region the
+ * device reports for the program (`region.start`), always a multiple of the
+ * 64-byte block.
+ *
+ * MakeCode: up to the end of the image's data inside the region, as
+ * MakeCode's own Bluetooth flashing does (pxt `webble.ts` streams to the end
+ * of the hex's data, not to the region end). A CODAL device reports the
+ * whole rest of flash as the region (`0x46000-0x73000` on a mini 3, 180 KB),
+ * but a typical program is a few KB; padding that out with 0xFF took over
+ * two minutes. Nothing beyond the data has to be written for the new program
+ * to start: the runtime checks the magic marker and hashes at the start of
+ * the region, the device erases each page (4 KB on a mini 3, 1 KB on a
+ * mini 1/2) before writing its first block, so the rest of the last page
+ * reads as erased, and END_OF_TRANSMISSION clears the flag that would
+ * otherwise boot the mini into Bluetooth mode. Pages after the program keep
+ * whatever was there, as with MakeCode's own flashing; a mini 1/2 even
+ * blanks stale embedded source there itself at END_OF_TRANSMISSION.
+ *
+ * MicroPython: the whole region, which is the filesystem; old files must not
+ * survive in it.
+ *
+ * Never more than the region (rounded up to a whole block). An image with no
+ * data inside the region writes the whole region, as before.
+ */
+export function partialFlashLength(
+  parsed: Pick<ParsedHex, 'map' | 'kind'>,
+  region: { start: number; end: number },
+): number {
+  const regionBytes = Math.max(0, region.end - region.start);
+  const whole = Math.ceil(regionBytes / 64) * 64;
+  if (parsed.kind !== 'makecode') return whole;
+  let dataEnd = -1;
+  for (const [segStart, bytes] of parsed.map) {
+    const segEnd = segStart + bytes.length;
+    if (segEnd <= region.start || segStart >= region.end) continue;
+    dataEnd = Math.max(dataEnd, Math.min(segEnd, region.end));
+  }
+  if (dataEnd <= region.start) return whole;
+  return Math.min(whole, Math.ceil((dataEnd - region.start) / 64) * 64);
 }
 
 export function parseMakeCodeHex(hex: string): ParsedHex {
@@ -325,6 +373,7 @@ export function parseMakeCodeHex(hex: string): ParsedHex {
           baseAddr: segStart + i,
           dalHash: u8.slice(i + MAGIC_MARKER.length, i + MAGIC_MARKER.length + 8),
           makeCodeHash: u8.slice(i + MAGIC_MARKER.length + 8, i + MAGIC_MARKER.length + 16),
+          kind: 'makecode',
         };
       }
     }
@@ -552,6 +601,7 @@ export function parseMicroPythonHex(hex: string): ParsedHex {
           // matches when the device runs the same runtime build.
           dalHash: runtimeDeviceHash,
           makeCodeHash: synthetic,
+          kind: 'micropython',
         };
       }
     }
@@ -699,17 +749,14 @@ class BluetoothPartialFlashSession {
 
     // Write data: 4 BLE packets per 64-byte block, ack after each block.
     //
-    // Clamp the streamed length to the device's MakeCode region
-    // (mc.end - mc.start) rather than streaming the whole contiguous hex
-    // segment captured in parsed.bin (which can run past the region and is
-    // zero-padded). Round the end UP to a 64-byte block boundary so the final
-    // partial block is sent whole, matching upstream's region-clamped,
-    // 64-aligned end. Each block is sliced 0xFF-padded by absolute address via
-    // map.slicePad so unprogrammed tail/gap bytes are 0xFF (flash-erased
-    // state) instead of zero — again matching upstream.
+    // The streamed length comes from partialFlashLength: for MakeCode the end
+    // of the hex's data inside the device's region, for MicroPython the whole
+    // region; both rounded up to a 64-byte block and never past the region.
+    // Each block is sliced 0xFF-padded by absolute address via map.slicePad
+    // so gaps and the tail of the last block are 0xFF (flash-erased state).
     const startAddr = mc.start;
     const regionBytes = Math.max(0, mc.end - mc.start);
-    const totalBytes = Math.ceil(regionBytes / 64) * 64;
+    const totalBytes = partialFlashLength(parsed, mc);
     const totalBlocks = Math.max(1, totalBytes / 64);
     let offset = 0;
     let packetNumber = 0;
@@ -719,7 +766,7 @@ class BluetoothPartialFlashSession {
     const streamStartedAt = Date.now();
     let outOfOrderCount = 0;
     let maxChunkDelayMs = 0;
-    log(`partial-flash stream: region=${regionBytes}B (${totalBlocks} blocks @ 64B, 4 packets/block)`);
+    log(`partial-flash stream: ${totalBytes}B of region=${regionBytes}B (${totalBlocks} blocks @ 64B, 4 packets/block)`);
 
     // Serial one-ack-per-block. Reliable: writeWithoutResponse has no
     // backpressure, and a write-ahead window overran the device RX during the
@@ -776,9 +823,9 @@ class BluetoothPartialFlashSession {
     }
 
     const elapsedMs = Date.now() - streamStartedAt;
-    const kbps = regionBytes > 0 ? (regionBytes / 1024) / (elapsedMs / 1000) : 0;
+    const kbps = totalBytes > 0 ? (totalBytes / 1024) / (elapsedMs / 1000) : 0;
     log(
-      `partial-flash stream done: ${regionBytes}B in ${(elapsedMs / 1000).toFixed(1)}s (${kbps.toFixed(1)} KB/s) — OutOfOrder=${outOfOrderCount}, maxChunkDelay=${maxChunkDelayMs}ms`,
+      `partial-flash stream done: ${totalBytes}B in ${(elapsedMs / 1000).toFixed(1)}s (${kbps.toFixed(1)} KB/s) — OutOfOrder=${outOfOrderCount}, maxChunkDelay=${maxChunkDelayMs}ms`,
     );
     log('end of transmission');
     await this.writeNoNotify(new Uint8Array([Cmd.EndOfTransmission]));
