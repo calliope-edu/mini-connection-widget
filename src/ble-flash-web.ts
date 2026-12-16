@@ -21,6 +21,7 @@
 
 import MemoryMap from 'nrf-intel-hex';
 import { appendLog } from './log';
+import { hexImages } from './universal-hex';
 
 /**
  * Partial-flash trace. Goes to the widget log panel AND mirrors to the
@@ -559,6 +560,25 @@ function parseHexForPartialFlash(hex: string): ParsedHex {
   }
 }
 
+/**
+ * Every image in the file that partial flashing can write: the one of a plain
+ * hex, or those of a Universal Hex (mini 1/2 and mini 3). Which of them fits
+ * is only known once the device has reported its DAL hash. An image without
+ * partial-flash data is left out; without any, the file is an invalid hex.
+ */
+export function parseImagesForPartialFlash(hex: string): ParsedHex[] {
+  const parsed: ParsedHex[] = [];
+  for (const image of hexImages(hex)) {
+    try {
+      parsed.push(parseHexForPartialFlash(image));
+    } catch (e) {
+      if (!(e instanceof BluetoothPartialFlashInvalidHexError)) throw e;
+    }
+  }
+  if (parsed.length === 0) throw new BluetoothPartialFlashInvalidHexError();
+  return parsed;
+}
+
 // ---- Session ---------------------------------------------------------------
 
 interface PfStatus { version: number; mode: number; }
@@ -592,17 +612,20 @@ class BluetoothPartialFlashSession {
       opts.signal.addEventListener('abort', () => { this.aborted = true; });
     }
 
-    const parsed = parseHexForPartialFlash(hex);
-    log(`parsed hex: bin=${parsed.bin.length} bytes, base=0x${parsed.baseAddr.toString(16)}`);
+    const images = parseImagesForPartialFlash(hex);
+    for (const image of images) {
+      log(`parsed hex: bin=${image.bin.length} bytes, base=0x${image.baseAddr.toString(16)}`);
+    }
 
     await this.openCharacteristic();
 
     let status = await this.requestStatus();
     log(`status: version=${status.version} mode=${status.mode}`);
 
-    // DAL region — must match the hex's expected DAL hash.
+    // DAL region — must match the hex's expected DAL hash. Of a Universal Hex,
+    // the image whose hash matches is the one for this device.
     const dal = await this.requestRegion(Region.Dal);
-    log(`DAL on device: 0x${dal.start.toString(16)}-0x${dal.end.toString(16)} hash=${hexFmt(dal.hash)} / file hash=${hexFmt(parsed.dalHash)}`);
+    log(`DAL on device: 0x${dal.start.toString(16)}-0x${dal.end.toString(16)} hash=${hexFmt(dal.hash)} / file hash=${images.map((i) => hexFmt(i.dalHash)).join(' | ')}`);
 
     // Defensive check: the partial-flash GATT service can be present on a
     // device whose firmware never wrote a memory-map layout table (e.g.
@@ -611,7 +634,7 @@ class BluetoothPartialFlashSession {
     // regions; the all-zero hash will fail arraysEqual against any real
     // hex hash anyway, but we shortcut here with a clearer error so the
     // dispatcher's DFU fallback fires unambiguously. Without this guard,
-    // edge cases where the hex's parsed.dalHash also happens to be
+    // edge cases where the hex's own dalHash also happens to be
     // all-zero (or a partial-flash session gets confused by the empty
     // ranges later in the protocol) would silently no-op and leave the
     // wrong app on the device.
@@ -620,7 +643,8 @@ class BluetoothPartialFlashSession {
       throw new BluetoothPartialFlashServiceMissingError();
     }
 
-    if (!arraysEqual(dal.hash, parsed.dalHash)) {
+    const parsed = images.find((i) => arraysEqual(dal.hash, i.dalHash));
+    if (!parsed) {
       throw new BluetoothPartialFlashDalMismatchError();
     }
 

@@ -66,6 +66,7 @@
 
 import MemoryMap from 'nrf-intel-hex';
 import { appendLog } from './log';
+import { hexImageFor } from './universal-hex';
 
 // ---- Service / characteristic UUIDs ----------------------------------------
 
@@ -1371,9 +1372,16 @@ async function writeControl(ctx: SecureDfuContext, payload: Uint8Array): Promise
  * region [0x1C000, 0x77000), zero-pad up to the highest address actually
  * populated by the hex, and align the total length to 4 bytes (DFU
  * requirement).
+ *
+ * Secure DFU only exists on the mini 3, so of a Universal Hex it takes the
+ * nRF52833 image.
  */
-function extractAppBin(hex: string): Uint8Array {
-  const map = MemoryMap.fromHex(hex);
+export function extractAppBin(hex: string): Uint8Array {
+  const image = hexImageFor(hex, 'V2');
+  if (image === undefined) {
+    throw new BluetoothDfuFailedError('This Universal Hex has no Calliope mini 3 (nRF52833) image');
+  }
+  const map = MemoryMap.fromHex(image);
   const V2 = { start: 0x1c000, end: 0x77000 };
   let maxAddress = V2.start;
   for (const [blockAddr, block] of map) {

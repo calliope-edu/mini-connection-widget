@@ -1,24 +1,6 @@
 import { FlashDataError, type BoardVersion, type FlashDataSource } from '@microbit/microbit-connection';
-import { isUniversalHex, separateUniversalHex } from '@microbit/microbit-universal-hex';
 import { stripMakeCodeMetadata } from './helpers';
-
-/**
- * Universal Hex board IDs per chip family. One ID per micro:bit board
- * revision, and tools differ in which one they write for an image (e.g.
- * microbit-universal-hex uses 0x9900 for nRF51, MicroPython's combined hexes
- * 0x9901), so a whole family is matched — as DAPLink does for drag & drop.
- * Calliope reuses these IDs: nRF51 = mini 1 / mini 2, nRF52833 = mini 3.
- */
-const BOARD_IDS: Record<BoardVersion, number[]> = {
-  V1: [0x9900, 0x9901],
-  V2: [0x9903, 0x9904, 0x9905, 0x9906],
-};
-
-/** The image of a Universal Hex for one chip family, or undefined if it has none. */
-function universalHexPart(universalHex: string, version: BoardVersion): string | undefined {
-  const ids = BOARD_IDS[version];
-  return separateUniversalHex(universalHex).find((p) => ids.includes(p.boardId))?.hex;
-}
+import { hexImageFor } from './universal-hex';
 
 /**
  * Flash data for the CMSIS-DAP / DAPLink USB path (mini 1 / mini 3).
@@ -41,8 +23,7 @@ function universalHexPart(universalHex: string, version: BoardVersion): string |
 export function usbFlashDataSource(hex: string): FlashDataSource {
   const clean = stripMakeCodeMetadata(hex);
   return async (boardVersion) => {
-    if (!isUniversalHex(clean)) return clean;
-    const part = universalHexPart(clean, boardVersion);
+    const part = hexImageFor(clean, boardVersion);
     if (part === undefined) throw new FlashDataError('No matching part');
     return part;
   };
@@ -58,9 +39,7 @@ export function usbFlashDataSource(hex: string): FlashDataSource {
  * stripped either way.
  */
 export function jlinkHexImage(hex: string): string {
-  const clean = stripMakeCodeMetadata(hex);
-  if (!isUniversalHex(clean)) return clean;
-  const part = universalHexPart(clean, 'V1');
+  const part = hexImageFor(stripMakeCodeMetadata(hex), 'V1');
   if (part === undefined) {
     throw new Error('This Universal Hex has no Calliope mini 1/2 (nRF51) image');
   }

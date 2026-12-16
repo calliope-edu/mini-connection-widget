@@ -36,6 +36,7 @@
 
 import MemoryMap from 'nrf-intel-hex';
 import { appendLog } from './log';
+import { hexImageFor } from './universal-hex';
 import { BluetoothDfuFailedError, BluetoothDfuServiceMissingError } from './ble-dfu-web';
 
 // ---- UUIDs -----------------------------------------------------------------
@@ -480,8 +481,13 @@ function calculateCRC16(data: Uint8Array): number {
 
 // ---- Hex → application binary (nRF51 S110 app region) ----------------------
 
-function extractAppBinV1(hex: string): Uint8Array {
-  const map = MemoryMap.fromHex(hex);
+/** Legacy DFU only exists on the mini 1/2, so of a Universal Hex it takes the nRF51 image. */
+export function extractAppBinV1(hex: string): Uint8Array {
+  const image = hexImageFor(hex, 'V1');
+  if (image === undefined) {
+    throw new BluetoothDfuFailedError('This Universal Hex has no Calliope mini 1/2 (nRF51) image');
+  }
+  const map = MemoryMap.fromHex(image);
   let maxAddress = V1_APP.start;
   for (const [blockAddr, block] of map) {
     const blockEnd = blockAddr + block.length;

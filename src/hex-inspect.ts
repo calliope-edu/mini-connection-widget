@@ -20,6 +20,7 @@
  */
 
 import MemoryMap from 'nrf-intel-hex';
+import { hexImageFor } from './universal-hex';
 
 export type HexFlavor = 'makecode' | 'micropython' | 'unknown';
 
@@ -112,15 +113,18 @@ export type HexRamClass = '16kb' | '32kb';
  *   0x20008000 → 32 KB build (mini 2 ONLY — hangs/faults on a mini 1)
  *
  * DAL images ship the S110 softdevice at 0x0 with the application vector
- * table at 0x18000; softdevice-less images keep theirs at 0x0. Anything else
- * (mini 3 CODAL images point into 128 KB nRF52 RAM, universal-hex containers
- * whose custom records the parser skips) returns `undefined` — callers must
- * treat that as "unknown", never as "fits".
+ * table at 0x18000; softdevice-less images keep theirs at 0x0. Of a Universal
+ * Hex, the nRF51 (mini 1/2) image is the one checked. Anything else (mini 3
+ * CODAL images point into 128 KB nRF52 RAM, a Universal Hex without an nRF51
+ * image) returns `undefined` — callers must treat that as "unknown", never as
+ * "fits".
  */
 export function detectHexRamClass(hex: string): HexRamClass | undefined {
   let map: ReturnType<typeof MemoryMap.fromHex>;
   try {
-    map = MemoryMap.fromHex(hex);
+    const image = hexImageFor(hex, 'V1');
+    if (image === undefined) return undefined;
+    map = MemoryMap.fromHex(image);
   } catch {
     return undefined;
   }
