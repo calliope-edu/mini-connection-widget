@@ -87,7 +87,7 @@ The bootloader reaches the minis as a finished binary, `lib/bootloader.o` in `co
 | `-fcommon` | `5d144e9` | Bootloader starts when built with a newer compiler | Mini stays dark until the next USB flash (`edc784a`, reverted in `4c4f3aa`) [measured] | all later ones |
 | Restart directly after DFU | `2bcf3f7` | New program starts by itself | Stuck at 100 %, Reset needed [measured on the May build; not recorded for the original] | open-link-1, open-link-2 |
 | Longer connection events | `d22373c` | Large packets on well-behaved computers | Slower, more often interrupted. Does not cure the Intel driver problem below. | open-link-2 |
-| Pass stray interrupts to the program | `253bc74` | Program with touch pins starts after DFU | Transfer succeeds, then blank display, Reset has no effect, no Bluetooth [measured] | open-link-2 |
+| Pass stray interrupts to the program | `253bc74` | Program with touch pins starts after DFU | With our earlier builds: transfer succeeds, then blank display, Reset has no effect, no Bluetooth [measured]. The original does not show it [measured 2026-12-16] | open-link-2 |
 | Say goodbye before the restart, no hang on cancel, refuse pairing politely | `05307e2` | Faster reconnect; phones or PCs with an old pairing no longer throw the mini out of DFU | About 6 s wait at 100 %; DFU ends when the computer tries to pair [source] | **none, never built** |
 | `-fcommon` in all makefiles, start address read from the chip | `bc95e37` | Build hardening | – | **none** |
 | Report the packet size (`MTU_GET`) | `cd7f48f`, reverted `c6bad3a` | – | The widget has to guess: tries 244 bytes, then 20 | none |
@@ -165,7 +165,8 @@ It can also *seem* to work when it did nothing: see [Faults found in the widget]
 pairing is stored in it. So an *open* program plus the original bootloader is a working combination, also
 from the browser. This was measured (configuration A in `ble-test/FINDINGS.md`). What remains is chance:
 
-- Does the new program use touch pins early? Then it can hang after the transfer.
+- With our own earlier bootloader builds: does the new program use touch pins early? Then it can hang after
+  the transfer. The original bootloader does not (measured 2026-12-16).
 - Does the computer handle large packets? On this PC (Intel adapter) only 20-byte packets get through,
   whatever the bootloader [measured 2026-06-08]. The widget first tries 244, loses the link, reconnects and
   goes on with 20. That costs 6–10 s and is one more chance to fail. It remembers the result for a week.
@@ -309,7 +310,7 @@ at all.
 | 2 | Partial flash reports success, program unchanged | widget (or Blocks/ML builds) | bug |
 | 3 | Partial flash sends 180 KB | widget | cost of a deliberate choice |
 | 4 | ML data program from USB → MakeCode 9 ends at the USB prompt | widget, PR #31 | bug, fixed in the PR |
-| 5 | Program with touch pins can hang after a full flash | mini 3 bootloader | bug |
+| 5 | Program with touch pins can hang after a full flash | – | not reproduced with v9: belongs to our own bootloader builds |
 | 6 | Mini 1/2: no full flash from the browser | v9 build target for mini 1/2 | bug for browsers |
 | 7 | 244-byte packets drop the link on some PCs | widget handles it | by design |
 | 8 | Invisible or no Bluetooth flash with some project settings | – | by design |
@@ -345,16 +346,13 @@ MakeCode 8.1 file; v9 takes the same path, the check fails before the file matte
 program on over USB, flash a MakeCode 9 program over Bluetooth. *Fix:* PR #31 (open), confirmed on the
 real mini: full flash in 138 s.
 
-**5. Program with touch pins can hang after a full flash.** The original bootloader in v0.3.5-calliope-4
-catches an early interrupt of the new program (e.g. the touch timer) in an endless loop: blank display, Reset
-does nothing, no Bluetooth until a USB flash. Fixed in the bootloader by `253bc74` (open-link-2), which no
-editor ships. Partial flash is not affected, so only switches from another editor or from a program without
-table hit it. *Show:* Blocks on the mini; a MakeCode 9 program that uses `input.onPinPressed` (or the logo)
-from the start, over Bluetooth. Root-caused over SWD in July on a mini 3 with an earlier build of our
-bootloader; the original comes from the same Nordic startup code with the same endless default handler
-[source]. Not repeated with v9. *Fix:*
-build the bootloader with `253bc74`, put it into codal as `lib/bootloader.o`, new codal tag, v9 points to it.
-It reaches minis only through a USB flash.
+**5. Program with touch pins after a full flash: not an issue for v9.** The hang (blank display, Reset does
+nothing, no Bluetooth until a USB flash) was root-caused in July on our own bootloader builds and fixed there
+by `253bc74`. The original bootloader that v9 ships did **not** show it [measured 2026-12-16, two runs, see
+[Repro steps for #5](#repro-steps-for-5)]: the MakeCode 9 program with touch pins, resistive and
+capacitive, started after the full flash and kept running. This fits the micro:bit V2, which has shipped the
+same bootloader with a capacitive logo for years. It only matters again if we ship one of our own builds
+without `253bc74`.
 
 **6. Mini 1/2.** v9 builds the mini 1/2 part with the micro:bit target
 (`bbc-microbit-classic-gcc`, lancaster), whose bootloader offers DFU only under `00001530`, which browsers
@@ -372,6 +370,80 @@ programs via Bluetooth" switches Bluetooth off in the program, so the mini is vi
 The radio extension does the same (`bluetooth.enabled: 0`), because radio and Bluetooth exclude each other.
 Partial flash restarts the mini into pairing mode for the transfer; that is how the protocol works. In
 Campus, flashing over Bluetooth is off for normal users on purpose.
+
+### Repro steps for #5
+
+What was done on 2026-12-16 on a mini 3 (board 9906, original bootloader `b6b60be3`), Chrome 159 on Windows.
+A Blocks program sits in between because it has no layout table: the transfer then has to be a full flash
+through the bootloader, which is the path the hang was about. Partial flash never runs the bootloader.
+
+1. On makecode.calliope.cc/alpha, new project, switch to JavaScript and enter:
+
+   ```ts
+   pins.touchSetMode(TouchTarget.P0, TouchTargetMode.Capacitive)
+   pins.touchSetMode(TouchTarget.P1, TouchTargetMode.Capacitive)
+   input.onPinPressed(TouchPin.P0, function () { basic.showString("T") })
+   input.onPinPressed(TouchPin.P1, function () { basic.showString("U") })
+   basic.showIcon(IconNames.Heart)
+   basic.forever(function () {
+       serial.writeLine("alive " + input.runningTime() + " " + input.pinIsPressed(TouchPin.P0))
+       basic.pause(500)
+   })
+   ```
+
+   Download the hex. (For the resistive variant leave out the two `touchSetMode` lines.)
+2. Baseline: copy the hex to the MINI drive over USB. Expected: heart, and a serial monitor (115200 baud)
+   shows `alive …` twice a second.
+3. Copy a Blocks hex (`build-live`, `blocks.hex`) to the MINI drive over USB. This erases the MakeCode
+   program and its layout table. The serial monitor goes quiet.
+4. Unplug the USB cable or leave it in; it does not matter for the radio. Open a host with Bluetooth
+   flashing switched on (Campus with `?debug=1`, or the widget harness), connect over Bluetooth, choose
+   `Calliope mini [xxxxx]`.
+5. Transfer the hex from step 1. With `calliope-main` this stops at the USB prompt (#4); use PR #31. The log
+   shows the partial flash failing for want of a layout table, then `Flashing via BLE-DFU`, the bootloader
+   reconnect, the chunks, `BLE-DFU flash finished`.
+6. Check within 10 s of the end: does the heart show, does `alive …` come over serial, is the mini
+   visible in a Bluetooth scan, does the widget reconnect?
+
+Result: yes to all four, for both variants (full flash 105–109 s). A hang would show as a blank display,
+no serial output, no advertising, and Reset not helping; recovery then is a USB flash.
+
+Scripted version used here (in `D:/tmp/ble-research`): `chrome/mc9hex.mjs` makes the hex on `/alpha`,
+`chrome/run.mjs pr31 <log> <hex>` drives the widget in a real Chrome and answers the device chooser,
+`work/alive.py` reads the serial port, `work/scan.py` scans.
+
+### Repro steps for #6
+
+Not run: it needs a Calliope mini 1 or 2, and none is attached here. Expected result from the files and the
+source.
+
+1. Check the file first: download any project from makecode.calliope.cc/alpha. It is a Universal Hex;
+   its mini 1/2 part (section `0x9900`) carries a bootloader whose DFU service is
+   `00001530-1212-efde-1523-785feabcd123` (the stock Nordic UUID) and not Calliope's `e95d1530-…`.
+   [binary: checked for the `/alpha` file of 2026-12-16; `D:/tmp/ble-research/work/hexbl.py <hex>` prints
+   `stockUUID=True webdfu=False`.] For comparison, a Blocks or KI-Training hex prints `webdfu=True`.
+2. Copy that hex to a mini 2 over USB. This replaces the mini's bootloader with the stock one.
+3. Unplug USB, battery on. Open a host with Bluetooth flashing (Campus `?debug=1`), connect over Bluetooth.
+4. Transfer a program from another editor (a Blocks program, or the KI-Training data program), so that a
+   full flash is needed.
+
+Expected log: `Detected micro:bit DFU Control service — using mini v1/v2 legacy BLE-DFU (e95d1530)`, the
+mini restarts into its bootloader (name `DfuTarg`), the widget reconnects but finds no `e95d1530` service,
+`BLE-DFU flash failed`, USB prompt. Chrome cannot reach the stock service at all: it is on the
+[Web Bluetooth blocklist](https://github.com/WebBluetoothCG/registries/blob/master/gatt_blocklist.txt).
+The mini then sits in the bootloader with the old program unusable until it is reset or flashed over USB
+[assumed: whether the stock bootloader times out back into the program was not checked].
+
+Control: repeat with step 2 done from a Blocks or KI-Training hex, or from MakeCode 8.2.5 (all carry the
+`e95d1530` bootloader). The same transfer should then run through [source].
+
+Partial flash MakeCode 9 → MakeCode 9 on a mini 2 does not use the bootloader and may well work; not tried.
+
+Fix: in pxt-calliope v9, build the mini 1/2 variant with
+`calliope-mini-classic-gcc@https://github.com/calliope-mini/target-calliope-mini-classic-gcc#open_link`
+(as 8.2.3–8.2.5 do) instead of the micro:bit target. Check with step 1 (`webdfu=True`), then run steps 2–4
+on a mini 2. This needs a test of the whole mini 1/2 build, not only the bootloader: the micro:bit target
+also sets other things (memory layout, pins), and the v9 programs for mini 1/2 must keep running.
 
 ## The current case: KI-Training
 
