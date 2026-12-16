@@ -1,6 +1,6 @@
 import { ConnectionStatus } from '@microbit/microbit-connection';
 import { calliopeState, getState, updateState, SUPPORT, type CalliopeTransport } from './state';
-import { appendLog } from './log';
+import { appendLog, logFallback } from './log';
 import { awaitUsbPlugConfirm } from './usb-plug';
 import { awaitConnectionChoice } from './connection-choice';
 import { isBleFlashEnabled } from './ble-flash-policy';
@@ -268,10 +268,7 @@ async function flashDispatch(
       if (wasBleConnected) await scheduleBleReconnect();
       return;
     } catch (err) {
-      appendLog({
-        direction: 'info',
-        text: `BLE flash path exhausted (${(err as Error)?.message ?? err}) — trying USB hybrid.`,
-      });
+      logFallback(`BLE flash path exhausted (${(err as Error)?.message ?? err}) — trying USB hybrid.`);
       if (SUPPORT.usb) {
         await flashCalliopeHybrid(hex, name, opts);
         if (wasBleConnected) await scheduleBleReconnect();
@@ -494,10 +491,7 @@ async function flashOverBle(
       : err instanceof BluetoothPartialFlashServiceMissingError
       ? 'partial-flash service missing'
       : `transient BLE error: ${(err as Error)?.message ?? err}`;
-    appendLog({
-      direction: 'info',
-      text: `BLE partial flash failed (${reason}) — trying full BLE-DFU flash.`,
-    });
+    logFallback(`BLE partial flash failed (${reason}) — trying full BLE-DFU flash.`);
     markExpectedReboot(45_000);
     await flashViaBleDfuWithResume(hex, name);
   }
