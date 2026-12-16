@@ -297,6 +297,82 @@ See the next section for why.
 4. Fixed by PR #31, confirmed here: the ML data program put on over USB has no layout table, and
    `calliope-main` then misses the full flash. With PR #31 the full flash ran through.
 
+## Focus: MakeCode 9 only
+
+What is still wrong when every MakeCode program comes from pxt-calliope v9 (`v9.1.2`, codal
+`v0.3.5-calliope-4`, served on makecode.calliope.cc/alpha). "Bug or by design" says whether it is a fault
+at all.
+
+| # | Issue | Where the fix goes | Bug or by design |
+|---|---|---|---|
+| 1 | Not what users get: live is 8.1 | release | release question |
+| 2 | Partial flash reports success, program unchanged | widget (or Blocks/ML builds) | bug |
+| 3 | Partial flash sends 180 KB | widget | cost of a deliberate choice |
+| 4 | ML data program from USB → MakeCode 9 ends at the USB prompt | widget, PR #31 | bug, fixed in the PR |
+| 5 | Program with touch pins can hang after a full flash | mini 3 bootloader | bug |
+| 6 | Mini 1/2: no full flash from the browser | v9 build target for mini 1/2 | bug for browsers |
+| 7 | 244-byte packets drop the link on some PCs | widget handles it | by design |
+| 8 | Invisible or no Bluetooth flash with some project settings | – | by design |
+
+**1. Not what users get.** MakeCode 9 programs behave correctly: visible without pairing mode, partial
+flash and DFU entry open (`8EC90003`) [measured]. But makecode.calliope.cc serves 8.1.15, whose programs need
+a pairing. *Show:* flash one program from live and one from `/alpha` over USB, then open the browser's
+Bluetooth list: only the second appears. *Fix:* make v9 live (or bring the open link to 8.1). Not a fault of
+v9 itself.
+
+**2. Partial flash reports success, program unchanged.** Happens when, before it, a program without a
+layout table of its own (Blocks, the ML data program) was put over a MakeCode program *by Bluetooth*: the
+old MakeCode table stays in flash and matches the new file. Pure MakeCode 9 → MakeCode 9 is not affected,
+nor is anything after a USB flash. *Show (measured):* MakeCode 9 A over USB; Blocks over Bluetooth; MakeCode
+9 B over Bluetooth. The widget says done, the mini still runs Blocks (its Blocks service is still there, the
+display does not show B). *Fix:* in the widget, compare the end of the runtime region the mini reports with
+the end in the file's layout table and take the full flash when they differ; or give the Blocks and ML
+builds a layout table of their own (`addlayouttable.py`), so their hash never matches a MakeCode file. The
+widget check covers every program, the firmware route only the builds we control.
+
+**3. Partial flash sends 180 KB.** v9 sets `flashUsableEnd` to `0x73000`, the mini reports the MakeCode
+region as `0x46000–0x73000`, and the widget writes all of it, `0xFF` after the program's last byte. A
+3.7 KB program took 134–164 s; a full flash took 72–99 s [measured]. *Show:* MakeCode 9 A → B over Bluetooth,
+time it. *Fix:* stop after the last 64-byte block that holds program data. *By design in part:* the code
+comment says this matches the upstream library, and overwriting the rest leaves no remains of a longer
+earlier program. Whether stopping early is safe has to be checked on a mini (the runtime finds its end by
+marker, so remains after it should not matter) [assumed]. Today the cost is that the fast path is the slow
+one.
+
+**4. ML data program from USB → MakeCode 9.** The ML data program has no layout table; `calliope-main`
+treats that as a stale view, reconnects and then misses the DFU service: USB prompt. *Show (measured with a
+MakeCode 8.1 file; v9 takes the same path, the check fails before the file matters):* put the ML data
+program on over USB, flash a MakeCode 9 program over Bluetooth. *Fix:* PR #31 (open), confirmed on the
+real mini: full flash in 138 s.
+
+**5. Program with touch pins can hang after a full flash.** The original bootloader in v0.3.5-calliope-4
+catches an early interrupt of the new program (e.g. the touch timer) in an endless loop: blank display, Reset
+does nothing, no Bluetooth until a USB flash. Fixed in the bootloader by `253bc74` (open-link-2), which no
+editor ships. Partial flash is not affected, so only switches from another editor or from a program without
+table hit it. *Show:* Blocks on the mini; a MakeCode 9 program that uses `input.onPinPressed` (or the logo)
+from the start, over Bluetooth. Root-caused over SWD in July on a mini 3 with an earlier build of our
+bootloader; the original comes from the same Nordic startup code with the same endless default handler
+[source]. Not repeated with v9. *Fix:*
+build the bootloader with `253bc74`, put it into codal as `lib/bootloader.o`, new codal tag, v9 points to it.
+It reaches minis only through a USB flash.
+
+**6. Mini 1/2.** v9 builds the mini 1/2 part with the micro:bit target
+(`bbc-microbit-classic-gcc`, lancaster), whose bootloader offers DFU only under `00001530`, which browsers
+block [binary: the mini 1/2 part of the `/alpha` file]. After a USB flash from v9 a browser cannot do a full
+flash on a mini 1/2; partial flash MakeCode → MakeCode might work, not tried (no mini 1/2 here). *Show:*
+mini 2, USB flash from `/alpha`, then Blocks over Bluetooth: USB prompt. *Fix:* the yotta target with the
+repaired bootloader (`calliope-mini-classic-gcc#open_link`, as in 8.2.3).
+
+**7. 244-byte packets.** The widget starts the full flash with 244-byte packets; on this PC (Intel adapter)
+the link drops, it reconnects and uses 20 bytes, and remembers that for a week. Costs 6–10 s once. By design;
+the bootloader cannot report its packet size (`MTU_GET` was reverted).
+
+**8. By design, not faults:** a v9 project with the setting "Pairing mode always required to transfer
+programs via Bluetooth" switches Bluetooth off in the program, so the mini is visible only after A+B+Reset.
+The radio extension does the same (`bluetooth.enabled: 0`), because radio and Bluetooth exclude each other.
+Partial flash restarts the mini into pairing mode for the transfer; that is how the protocol works. In
+Campus, flashing over Bluetooth is off for normal users on purpose.
+
 ## The current case: KI-Training
 
 Compared: live (`calliope-v1.1.0`, widget v0.3.0, library 1.0.0-beta.1) with dev (`41134a9`, widget
