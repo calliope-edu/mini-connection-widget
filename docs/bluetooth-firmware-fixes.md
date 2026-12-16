@@ -1,6 +1,7 @@
 # Bluetooth fixes in DAL and CODAL: what they fix, where they are, and why flashing often works without them
 
-As of 2026-12-16. Research only, nothing was changed or flashed for it.
+As of 2026-12-16. Research in the repositories, then measurements on a real mini 3 with this PC's
+Chrome and the widget's own code (see [Measured on a real mini 3](#measured-on-a-real-mini-3)).
 
 How sure each statement is:
 
@@ -11,6 +12,13 @@ How sure each statement is:
 
 ## Short version
 
+0. **Why nothing flashed over Bluetooth on this PC, with any widget version** [measured]: the mini ran a
+   program from makecode.calliope.cc (MakeCode 8.1.15). Such a program only lets a *paired* computer start
+   a transfer, and Windows on this PC could not pair any more: every pairing attempt ended at once with
+   "operation already in progress", which Chrome reports as `Connection already in progress.`. With a
+   program that needs no pairing (Blocks, KI-Training, MakeCode 9 from `/alpha`) every transfer worked on
+   the same PC, mini and Chrome. The open-link change for MakeCode was made in June, but only on the 8.2
+   and 9 lines; makecode.calliope.cc still serves 8.1, which never got it.
 1. **No published editor ships the repaired mini 3 bootloader.** Blocks, Python, KI-Training (live and
    dev) and MakeCode 8.1 (live and beta) all carry the original micro:bit bootloader of 2021, md5
    `b6b60be3`. The repaired one is only in MakeCode 8.2 and in the `open-link-v2` branches. It was taken
@@ -23,8 +31,12 @@ How sure each statement is:
    whitelist. Without them a mini is invisible after every USB flash or asks for a pairing. MakeCode 8.1
    still builds programs without them. Blocks, Python (BLE variant), KI-Training and MakeCode 9 have them.
 4. **KI-Training dev and live do not differ in the Bluetooth part.** The programs are the same files, and
-   the code for connecting and flashing over Bluetooth is the same in effect. So library 1.0.3 is an
-   unlikely cause for "USB works, Bluetooth does not". See [The current case](#the-current-case-ki-training).
+   the code for connecting and flashing over Bluetooth is the same in effect. Library 1.0.3 is not the
+   cause: widget v0.3.0 (library 1.0.0-beta.1) failed the same way on the same mini.
+5. **Two faults in the widget showed up on the way** [measured]: a partial flash can report success
+   without changing the program (stale layout table), and the partial flash of a MakeCode 9 program
+   sends 180 KB instead of a few KB, so it takes longer than a full flash. See
+   [Faults found in the widget](#faults-found-in-the-widget).
 
 ## How a program gets onto the mini over Bluetooth
 
@@ -130,9 +142,9 @@ Flashing only the bootloader file over USB erases the program, so it always has 
 
 | Editor | Connect without pairing | mini 3 bootloader | mini 1/2 bootloader | Partial flash |
 |---|---|---|---|---|
-| MakeCode live (8.1.15) and beta (8.1.18) | **no**: pairing, invisible until A+B+Reset | original | original, unusable from a browser | yes |
+| MakeCode live (8.1.15) and beta (8.1.18) | **no**: pairing, invisible until A+B+Reset [measured] | original | original, unusable from a browser | yes |
 | MakeCode 8.2.4 / 8.2.5 | yes | **repaired** | **repaired** | yes |
-| MakeCode 9 (`v9.1.2`) | yes | original | original, unusable from a browser | yes |
+| MakeCode 9 (`v9.1.2`, makecode.calliope.cc/alpha) | yes [measured] | original | original, unusable from a browser | yes, but it sends 180 KB [measured] |
 | Blocks (live and dev) | yes | original | **repaired** | no |
 | Python, BLE variant | yes | original | **repaired** (but no BLE in the mini 1/2 program) | yes, Python to Python |
 | Python, radio variant | only after A+B+Reset | original | – | yes, Python to Python |
@@ -147,6 +159,7 @@ Bluetooth is switched off for normal users; a Bluetooth connection there is for 
 
 **Partial flash.** The bootloader is not involved, so none of its faults can show. It works from one
 MakeCode program to the next as long as version and C++ extensions are the same, and from Python to Python.
+It can also *seem* to work when it did nothing: see [Faults found in the widget](#faults-found-in-the-widget).
 
 **Full flash.** The original bootloader keeps its address and accepts unpaired senders as long as no
 pairing is stored in it. So an *open* program plus the original bootloader is a working combination, also
@@ -198,17 +211,91 @@ Windows off and on is the simple thing to try.
 
 ### On this PC
 
-Read-only check, 2026-12-16, 14:30–14:40:
+Read-only check, then the measurements below, 2026-12-16:
 
-- Windows has **no pairing** with a Calliope mini any more. Two unpaired traces are left, the "DfuTarg" from
-  June and one Calliope mini. Unpaired entries hold no key.
-- That Calliope mini had a **Bluetooth connection at 14:27 the same day**, without a pairing. So the PC, the
-  adapter and that mini can connect.
-- A few minutes later the mini 3 on the USB cable was **not advertising** (two scans, 15 s and 25 s), had no
-  Bluetooth connection, and sent nothing over USB in 6 s. The ML data program would send 50 values a second
-  and advertise all the time. So at that moment another program was on it, one without visible Bluetooth.
+- Windows holds **no pairing** with a Calliope mini. The system log shows the history: the mini was paired
+  on 2026-12-14 at 12:17 and removed a minute later ("link key removed"). On 2026-12-15 at 17:53 Windows
+  refused an incoming authentication request from the same mini.
+- Since then **every pairing with that mini fails at once** with `OperationAlreadyInProgress`, without a
+  prompt and without a number on the mini. Tried from Python (WinRT) and through Chrome, also after
+  switching Bluetooth off and on. The Windows pairing service (`DeviceAssociationService`) did not stop when
+  asked to; its two per-user helpers did. So a pairing operation is stuck inside Windows; a restart of the
+  PC is the likely cure. Not tried yet.
+- Chromium explains the message: when a characteristic answers "insufficient authentication", Chrome starts
+  a pairing ([Web Bluetooth pairing on demand](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/content/browser/bluetooth/web_bluetooth_pairing_manager_impl.cc)).
+  Windows' `OperationAlreadyInProgress` becomes `ERROR_INPROGRESS` there, and that reaches the page as
+  `Connection already in progress.`
+  ([bluetooth_pairing_winrt.cc](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/device/bluetooth/bluetooth_pairing_winrt.cc)).
+  The same code notes that a pairing completed on the wrong thread can hang the Device Association Service
+  for all Bluetooth pairings system-wide.
 
-This makes a leftover Windows pairing an unlikely cause. It does not rule out an old service list.
+## Measured on a real mini 3
+
+Mini 3 (board 9906, original bootloader `b6b60be3`), Chrome 159 on this PC (Intel adapter), the widget's
+code built from `calliope-main`, from PR #31 and from `v0.3.0`, run in a real Chrome whose device chooser
+was answered by a script. Programs: Blocks (`build-live`), KI-Training's ML data program (`build-live`),
+the owner's MakeCode 8.1 program (read from the mini before the tests), and two programs made on
+makecode.calliope.cc/alpha (MakeCode 9.1.2, `v0.3.5-calliope-4`). Before the first test the whole flash was
+read out and kept.
+
+### The program on the mini decides
+
+| Program on the mini | Visible without pairing mode | Partial flash char `e97d3b10` | DFU entry |
+|---|---|---|---|
+| MakeCode 8.1 (makecode.calliope.cc) | **no** (only after three resets / A+B+Reset) | "Insufficient Authentication" | `8EC90004`, "Insufficient Authentication" |
+| MakeCode 9 (`/alpha`) | yes | open, layout table present | `8EC90003`, open |
+| Blocks | yes | open, no layout table of its own | `8EC90003`, open |
+| ML data program (KI-Training) | yes | open, no layout table of its own | `8EC90003`, open |
+
+With the MakeCode 8.1 program, the widget's full flash ends after 0.2 s with
+`buttonless startNotifications failed: Connection already in progress.`, the same with widget v0.3.0,
+`calliope-main` and PR #31. That is the message the owner and the agent of card K2848 saw.
+
+### Transfers that worked (no pairing anywhere)
+
+All in real Chrome with the widget, Bluetooth only:
+
+| From → to | Way | Time | Note |
+|---|---|---|---|
+| Blocks → ML data program | full flash | 99 s | 244-byte packets drop the link, the widget steps down to 20 bytes (this PC) |
+| ML data program → Blocks | full flash | 88 s | first two reconnects to the bootloader fail, third holds |
+| MakeCode 9 A → MakeCode 9 B | partial flash | 164 s | correct: the mini then reports B's hash |
+| MakeCode 9 → Blocks | full flash | 83 s | |
+| Blocks → ML data program | full flash | 72 s | |
+| ML data program (from USB) → MakeCode program | full flash | 138 s | only with PR #31; `calliope-main` gives up ("no DFU service") |
+
+The original bootloader keeps the address; the widget always found it again on the same device handle.
+After every full flash the new program started by itself and the widget reconnected.
+
+### Transfers that reported success and changed nothing
+
+| From → to | What happened |
+|---|---|
+| Blocks (flashed over Bluetooth onto MakeCode 9) → MakeCode 9 | partial flash "done", the mini still runs Blocks |
+| ML data program (flashed over Bluetooth onto MakeCode 9) → MakeCode 9 | partial flash "done", the mini still runs the ML data program |
+
+See the next section for why.
+
+## Faults found in the widget
+
+1. **A stale layout table makes a partial flash a silent no-op.** A full flash over Bluetooth only rewrites
+   as much flash as the new program needs. The layout table of an earlier MakeCode program stays behind it.
+   CODAL's `MicroBitMemoryMap::findHashes()` searches every page from the end of the *running* program up to
+   the scratch page for that table, so Blocks or the ML data program then report the earlier MakeCode
+   program's runtime hash. The widget compares only that hash, finds it equal, and writes the MakeCode part
+   into flash the running program never uses. Measured twice above. Through USB the table is erased with the
+   rest, which is why the ML data program put on by USB reports no table at all. The widget's guard for this
+   (`programType === 'blocks'`) needs the Blocks probe to have run and does not cover the ML data program or
+   anything else. A cheap check: the device reports the end of its runtime region (`0x3dd04` for Blocks,
+   `0x3af3c` for the ML data program, `0x45e84` for MakeCode 9); the hex's own layout table has the end it
+   expects.
+2. **The partial flash of a MakeCode 9 program sends the whole MakeCode region.** The mini reports that
+   region as `0x46000–0x73000` (180 KB), and the widget streams all of it, padded with `0xFF`, although the
+   program is about 3.7 KB. 134–164 s instead of a few seconds, slower than a full flash.
+3. **Programs that need a pairing get no clear message.** The error is "Connection already in progress.",
+   then the USB prompt. PR #31 improves the log line, not what the user sees.
+4. Fixed by PR #31, confirmed here: the ML data program put on over USB has no layout table, and
+   `calliope-main` then misses the full flash. With PR #31 the full flash ran through.
 
 ## The current case: KI-Training
 
@@ -222,37 +309,19 @@ Compared: live (`calliope-v1.1.0`, widget v0.3.0, library 1.0.0-beta.1) with dev
   Bluetooth) and `86b9358` (the console names the reason when Bluetooth falls back to USB). The first matters
   when the trainer does not know which mini it is.
 
-Candidates, most likely first:
+**Result:** the mini ran a MakeCode 8.1 program that needs a pairing, and Windows on this PC could not pair.
+Neither the trainer nor library 1.0.3 is involved. From an open program, the ML data program went onto the
+mini over Bluetooth with the current widget in 72–99 s.
 
-1. **The program on the mini does not advertise Bluetooth** (MakeCode 8.1 without a pairing, Python radio).
-   The browser's list then stays empty. This fits what the mini on this PC was doing.
-2. **The full flash breaks off**, through packet size, radio or a program that does not start. Then
-   connecting works and only the transfer fails.
-3. **Windows answers from an old service list** [assumed]. The mini connects, but the trainer reports a
-   missing service. Goes away when Bluetooth is switched off and on.
-4. Leftover pairing: unlikely, see above.
-5. Library 1.0.3: unlikely, see above.
-
-### Test that decides it
-
-Same mini 3, same Chrome, about five minutes:
-
-1. Put the data collection program on the mini over USB on `ki-training-dev.calliope.cc`, so that a program
-   with open Bluetooth is on it. Unplug the cable, power it by battery.
-2. Connect over Bluetooth on `ki-training.calliope.cc` (live). Then disconnect there and close the tab.
-3. The same on `ki-training-dev.calliope.cc`.
-
-| Result | Meaning |
-|---|---|
-| Both work | Connecting is fine. It was the program on the mini before (candidate 1) or the transfer (2). |
-| Live works, dev does not | The comparison above missed something. Look in dev. |
-| Neither works, mini is in the list | Mini or PC. Switch Bluetooth in Windows off and on (candidate 3), then try another computer or a phone. |
-| Mini is not in the list | It does not advertise. Candidate 1. |
-
-**Result: open.** The test has not been done yet.
+Not checked: whether a MakeCode 8.1 program can be flashed over Bluetooth once Windows pairs again (after a
+restart of the PC). The original bootloader then holds the pairing, so only the same computer could finish
+the transfer [source].
 
 ## Recommendation
 
+0. **Move makecode.calliope.cc off the 8.1 line, or give 8.1 the open link.** This is what hit the owner:
+   every program from the live editor needs a pairing, and one stuck pairing on a PC is enough to stop every
+   Bluetooth transfer. MakeCode 9 on `/alpha` behaved correctly in all tests.
 1. **Decide on one mini 3 bootloader.** Today the fixes exist but do not reach anyone. The candidate is
    `campus-open-v2` (`bc95e37`), the only state with all fixes; it has to be built and tested first. Two of
    the faults it removes show in daily use: hanging after the transfer, and being thrown out when a computer
@@ -260,14 +329,19 @@ Same mini 3, same Chrome, about five minutes:
    known fault in the new one.
 2. **Move MakeCode to open link everywhere.** MakeCode 9 has it for the program but uses the original
    mini 1/2 bootloader; with the build target `open_link` browsers could flash those minis too.
-3. Until then, when Bluetooth does not work: flash once over USB from Blocks or KI-Training, remove old
-   Calliope entries in Windows, and for MakeCode 8.1 programs press A+B+Reset first.
+3. **Fix the two widget faults** above: check the runtime region's end, not only its hash, before a
+   partial flash; and stop the partial flash at the end of the program instead of the end of the region.
+4. Until then, when Bluetooth does not work: flash once over USB from Blocks, KI-Training or MakeCode 9, so
+   that a program without pairing is on the mini. If Windows answers every pairing with "already in
+   progress" (in the browser: `Connection already in progress.`), restart the PC.
 
 ## Sources
 
 - Repositories under `calliope-dev/firmware` and `calliope-dev/editors`; commits as named above
 - Earlier measurements: `calliope-dev/tools/calliope-flash-test` (`ble-test/FINDINGS.md`,
   `flash-test/DFU-SPEEDUP.md`) and `tools/_research/_degradation-trace-2026-06-06.md`
+- Measurement logs and scripts of 2026-12-16: kept locally in `D:/tmp/ble-research` (`hw/`, `work/`,
+  `chrome/run.mjs`), not in the repository
 - [Web Bluetooth blocklist](https://github.com/WebBluetoothCG/registries/blob/master/gatt_blocklist.txt)
 - [Chromium, service discovery on Windows](https://github.com/chromium/chromium/blob/main/device/bluetooth/bluetooth_gatt_discoverer_winrt.cc)
 - [Microsoft, BluetoothCacheMode](https://learn.microsoft.com/en-us/uwp/api/windows.devices.bluetooth.bluetoothcachemode)
