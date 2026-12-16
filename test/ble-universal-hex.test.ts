@@ -58,7 +58,7 @@ const V2_ONLY = createUniversalHex([{ hex: V2_HEX, boardId: microbitBoardId.V2 }
  * reports the given DAL hash, acknowledges each 64-byte block and keeps what
  * was written.
  */
-function fakeMini(b: Board, reportedDalHash = dalHash(b)) {
+function fakeMini(b: Board, reportedDalHash = dalHash(b), regionBytes = REGION_BYTES) {
   const flash = new Map<number, number>();
   let finished = false;
   let block: Uint8Array[] = [];
@@ -79,7 +79,7 @@ function fakeMini(b: Board, reportedDalHash = dalHash(b)) {
       const out = new DataView(new ArrayBuffer(18));
       out.setUint8(1, data[1]);
       out.setUint32(2, data[1] === 1 ? b.app : b.makeCode);
-      out.setUint32(6, data[1] === 1 ? b.makeCode : b.makeCode + REGION_BYTES);
+      out.setUint32(6, data[1] === 1 ? b.makeCode : b.makeCode + regionBytes);
       const bytes = new Uint8Array(out.buffer);
       bytes.set(data[1] === 1 ? reportedDalHash : new Uint8Array(8).fill(0xee), 10);
       return [...bytes];
@@ -122,6 +122,14 @@ for (const [name, board, plain] of [['mini 1/2', MINI_12, V1_HEX], ['mini 3', MI
     }
   });
 }
+
+test('partial flash: a MakeCode program is sent up to its end, not across the whole region the mini reports', async () => {
+  // A mini 3 with MakeCode 9 reports 0x46000-0x73000 (180 KB) as its region.
+  const mini = fakeMini(MINI_3, dalHash(MINI_3), 0x73000 - 0x46000);
+  await flashOverBluetoothWeb({ device: mini.device, hex: V2_HEX });
+  assert.deepEqual(mini.written(), MemoryMap.fromHex(V2_HEX).slicePad(MINI_3.makeCode, REGION_BYTES));
+  assert.ok(mini.finished());
+});
 
 test('partial flash: no image with the DAL hash of the device is a DAL mismatch, nothing is written', async () => {
   const mini = fakeMini(MINI_3, new Uint8Array(8).fill(0x99));
