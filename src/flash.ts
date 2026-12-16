@@ -16,6 +16,7 @@ import {
   BluetoothPartialFlashDalMismatchError,
   BluetoothPartialFlashInvalidHexError,
   BluetoothPartialFlashServiceMissingError,
+  BluetoothPartialFlashStaleLayoutError,
 } from './ble-flash-web';
 import { BluetoothDfuServiceMissingError } from './ble-dfu-web';
 import { detectHexRamClass, inspectHex, type HexFlavor } from './hex-inspect';
@@ -455,6 +456,11 @@ async function flashOverBle(
   // program-type.ts and only ever reads 'blocks' for the Blocks runtime
   // (MakeCode/MicroPython read as 'unknown'), so MakeCode→MakeCode and
   // MicroPython→MicroPython partial flashes are unaffected.
+  // This guard needs the Blocks probe to have run; independent of it, the
+  // partial flash itself turns down a layout that a full flash left behind
+  // the running program (Blocks, the ML data program, …) and ends in
+  // BluetoothPartialFlashStaleLayoutError, which falls back to the full flash
+  // below (see deviceLayoutMatchesImage in ble-flash-web.ts).
   if (getState().programType === 'blocks') {
     appendLog({
       direction: 'info',
@@ -484,7 +490,9 @@ async function flashOverBle(
     //    DFU service, so a stale partial-flash GATT cache doesn't block
     //    the bootloader handshake. Observed empirically 2026-05-21 with
     //    `Bluetooth-Verbindung fehlgeschlagen` ~6 s after a fresh connect.
-    const reason = err instanceof BluetoothPartialFlashDalMismatchError
+    const reason = err instanceof BluetoothPartialFlashStaleLayoutError
+      ? err.message
+      : err instanceof BluetoothPartialFlashDalMismatchError
       ? `DAL mismatch (${flavor === 'micropython' ? 'MicroPython runtime version changed' : 'incompatible runtime'})`
       : err instanceof BluetoothPartialFlashInvalidHexError
       ? 'hex has neither MakeCode nor MicroPython layout-table marker'

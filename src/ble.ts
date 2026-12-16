@@ -23,6 +23,7 @@ import {
   BluetoothPartialFlashDalMismatchError,
   BluetoothPartialFlashInvalidHexError,
   BluetoothPartialFlashServiceMissingError,
+  BluetoothPartialFlashStaleLayoutError,
 } from './ble-flash-web';
 import {
   flashOverNordicDfuWeb,
@@ -652,7 +653,9 @@ export async function flashCalliopeViaBle(hex: string, name: string): Promise<vo
         flashPhase: undefined,
         flashPartial: undefined,
       }));
-      const reason = err instanceof BluetoothPartialFlashDalMismatchError
+      const reason = err instanceof BluetoothPartialFlashStaleLayoutError
+        ? err.message
+        : err instanceof BluetoothPartialFlashDalMismatchError
         ? 'DAL mismatch'
         : err instanceof BluetoothPartialFlashInvalidHexError
         ? 'no MakeCode marker (non-MakeCode hex)'
