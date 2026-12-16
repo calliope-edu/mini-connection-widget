@@ -89,7 +89,9 @@ function shouldRunBle(): boolean {
   if (s.bleStatus === 'connected' || s.bleStatus === 'connecting') return false;
   if (s.userDisconnectedBle) return false;
   if (!s.bleHasPermission) return false;
-  if (s.flashTransport === 'usb') return false;     // don't fight an active USB flash
+  // Don't fight an active flash: over USB it needs the board to itself, over
+  // Bluetooth it reconnects on its own after each reboot of the mini.
+  if (s.flashTransport) return false;
   return true;
 }
 

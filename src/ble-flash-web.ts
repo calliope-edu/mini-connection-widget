@@ -20,6 +20,7 @@
  */
 
 import MemoryMap from 'nrf-intel-hex';
+import { connectGatt } from './gatt-connect';
 import { appendLog } from './log';
 import { hexImages } from './universal-hex';
 
@@ -201,9 +202,7 @@ async function runOnce(
   phase: (p: BluetoothFlashPhase) => void,
   trace: (m: string) => void,
 ): Promise<void> {
-  const server = opts.device.gatt!.connected
-    ? opts.device.gatt!
-    : await opts.device.gatt!.connect();
+  const server = await connectGatt(opts.device);
 
   const session = new BluetoothPartialFlashSession(server);
   let switchedMode = false;
@@ -222,11 +221,17 @@ async function runOnce(
         switchedMode = true;
         phase('pairing-mode-switch');
         opts.onProgress?.(0.08);
-        await refreshGatt(opts.device);
+        // The mini is rebooting, so this first connect may well fail; the
+        // attempts below go on from there.
+        try {
+          await refreshGatt(opts.device);
+        } catch (err) {
+          trace(`refresh after the mode switch failed: ${(err as Error).message}`);
+        }
         phase('reconnecting');
         for (let i = 0; i < 6; i++) {
           try {
-            const s = await opts.device.gatt!.connect();
+            const s = await connectGatt(opts.device);
             opts.onProgress?.(0.12);
             return s;
           } catch (err) {
@@ -259,7 +264,7 @@ async function refreshGatt(device: BluetoothDevice): Promise<void> {
     // get back the stale GATT view we tried to discard.
     await delay(400);
   }
-  await device.gatt.connect();
+  await connectGatt(device);
 }
 
 // ---- Hex parsing -----------------------------------------------------------

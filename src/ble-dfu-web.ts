@@ -65,6 +65,7 @@
  */
 
 import MemoryMap from 'nrf-intel-hex';
+import { connectGatt } from './gatt-connect';
 import { appendLog } from './log';
 import { hexImageFor } from './universal-hex';
 
@@ -631,7 +632,7 @@ async function resolveSessionKind(
     return false;
   }
   try {
-    const server = device.gatt.connected ? device.gatt : await device.gatt.connect();
+    const server = await connectGatt(device);
     const service = await withTimeout(
       server.getPrimaryService(NORDIC_DFU_SERVICE),
       5000,
@@ -678,7 +679,7 @@ async function enterBootloader(
   signal: AbortSignal | undefined,
 ): Promise<void> {
   if (!device.gatt) throw new BluetoothDfuFailedError('Device has no GATT');
-  const server = device.gatt.connected ? device.gatt : await device.gatt.connect();
+  const server = await connectGatt(device);
 
   let service: BluetoothRemoteGATTService;
   try {
@@ -793,7 +794,7 @@ async function reconnectToBootloader(
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     try {
       const server = await withTimeout(
-        device.gatt!.connect(),
+        connectGatt(device),
         12000,
         `bootloader reconnect attempt ${i + 1}`,
       );
