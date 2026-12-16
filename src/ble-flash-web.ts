@@ -20,7 +20,7 @@
  */
 
 import MemoryMap from 'nrf-intel-hex';
-import { connectGatt, connectGattStable, startNotificationsPaired } from './gatt-connect';
+import { connectGatt, connectGattStable } from './gatt-connect';
 import { appendLog } from './log';
 import { hexImages } from './universal-hex';
 
@@ -815,7 +815,7 @@ class BluetoothPartialFlashSession {
       3000,
       'getCharacteristic(partial-flashing)',
     );
-    await startNotificationsPaired(ch, 3000, 'startNotifications');
+    await withTimeout(ch.startNotifications(), 3000, 'startNotifications');
     ch.addEventListener('characteristicvaluechanged', this.onNotify);
     this.characteristic = ch;
   }

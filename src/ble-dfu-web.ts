@@ -65,7 +65,7 @@
  */
 
 import MemoryMap from 'nrf-intel-hex';
-import { connectGatt, startNotificationsPaired } from './gatt-connect';
+import { connectGatt } from './gatt-connect';
 import { appendLog } from './log';
 import { hexImageFor } from './universal-hex';
 
@@ -720,13 +720,15 @@ async function enterBootloader(
   // (encryption required) regardless of `MICROBIT_BLE_OPEN` — the security
   // setting is baked in by the SDK config flag `NRF_DFU_BLE_REQUIRES_BONDS`,
   // not by CODAL's global mode. So `startNotifications()` will fail here
-  // with a security error when there is no OS bond. To make BLE-DFU work
+  // with a security error when there is no OS bond. (Opera on Windows reports
+  // it as "Connection already in progress.", and keeps doing so: waiting 20 s
+  // for a pairing did not help with a MakeCode program on a mini 3.) To make BLE-DFU work
   // without a bond you have to rebuild the firmware with
   // `NRF_DFU_BLE_REQUIRES_BONDS=0` (which also flips the buttonless
   // characteristic UUID to 8EC90003 — the widget already tries that as a
   // fallback in the getCharacteristic loop above).
   try {
-    await startNotificationsPaired(buttonless, 3000, 'buttonless startNotifications');
+    await withTimeout(buttonless.startNotifications(), 3000, 'buttonless startNotifications');
     trace('buttonless notifications enabled');
   } catch (e) {
     trace(`buttonless startNotifications failed: ${(e as Error).message} — the characteristic needs an OS pairing, even under MICROBIT_BLE_OPEN`);

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { connectGatt, connectGattStable, startNotificationsPaired } from '../src/gatt-connect.ts';
+import { connectGatt, connectGattStable } from '../src/gatt-connect.ts';
 
 /** A device whose `connect()` answers with the given errors, then succeeds. */
 function fakeDevice(errors: string[]) {
@@ -58,31 +58,4 @@ test('a link that drops at once is set up again', async () => {
   assert.equal(await connectGattStable(device), gatt);
   assert.equal(gatt.calls, 2);
   assert.ok(gatt.connected);
-});
-
-/** A characteristic whose `startNotifications()` answers with the given errors, then succeeds. */
-function fakeCharacteristic(errors: string[]) {
-  const ch = {
-    calls: 0,
-    async startNotifications() {
-      ch.calls++;
-      const message = errors.shift();
-      if (message) throw new DOMException(message, 'NetworkError');
-      return ch;
-    },
-  };
-  return ch as typeof ch & BluetoothRemoteGATTCharacteristic;
-}
-
-test('notifications wait for the operating system to finish pairing', async () => {
-  const ch = fakeCharacteristic([IN_PROGRESS]);
-  await startNotificationsPaired(ch, 3000, 'x');
-  assert.equal(ch.calls, 2);
-});
-
-test('notifications: a refused pairing is thrown, a hanging call times out', async () => {
-  await assert.rejects(startNotificationsPaired(fakeCharacteristic(['Authentication failed.']), 3000, 'x'), /Authentication/);
-  await assert.rejects(startNotificationsPaired(fakeCharacteristic([IN_PROGRESS, IN_PROGRESS]), 3000, 'x', 0), /in progress/);
-  const hanging = { startNotifications: () => new Promise(() => {}) } as unknown as BluetoothRemoteGATTCharacteristic;
-  await assert.rejects(startNotificationsPaired(hanging, 20, 'x'), /timeout: x/);
 });
