@@ -14,6 +14,7 @@ import {
   updateState,
   getState,
   SUPPORT,
+  usbAutoConnectAllowed,
   type CalliopeStatus,
 } from './state';
 import { appendLog } from './log';
@@ -36,7 +37,7 @@ import {
   whileAnswering,
   withDeadline,
 } from './daplink-watch';
-import { disableLibraryUsbChooser } from './chooser-gate';
+import { disableLibraryUsbChooser, withChooserBlocked } from './chooser-gate';
 import { pauseJacdacExchange, resumeJacdacExchange, stopJacdacExchange } from './jacdac';
 import { forgetExchangeSightings } from './ram-scan';
 import { pauseBlocksDapExchange, resumeBlocksDapExchange, stopBlocksDapExchange, reinitBlocksDapAfterFlash } from './blocks-dap';
@@ -572,6 +573,9 @@ export function setJlinkUsbConnected(): void {
       usbDeviceName: dapActive ? s.usbDeviceName : 'Calliope mini 2 (USB)',
       calliopeVersion: dapActive ? s.calliopeVersion : 'V2',
       versionAmbiguous: dapActive ? s.versionAmbiguous : false,
+      // The J-Link doesn't report the mini's friendly name; one left over from
+      // a mini 1/3 that was on USB before would show that board's pattern.
+      friendlyName: dapActive || s.bleStatus === 'connected' ? s.friendlyName : undefined,
       usbError: undefined,
       userDisconnectedUsb: false,
       connectedAt: s.connectedAt ?? Date.now(),
@@ -589,18 +593,63 @@ export function clearJlinkUsb(): void {
   }));
 }
 
+/** True for a DAPLink interface (Calliope mini 1/3) as WebUSB lists it. */
+export function isDaplinkDevice(device: any): boolean {
+  return device != null && device.vendorId === DAPLINK_VENDOR_ID && device.productId === 0x0204;
+}
+
+// True while `reconnectKnownDaplink` opens a board. The DAPLink connect doesn't
+// show as `usbStatus: 'connecting'`, so a mini 2 plugged in during that window
+// checks this as well.
+let daplinkAutoConnectInFlight = false;
+
+/**
+ * Silently reconnect a DAPLink board (mini 1/3) the browser already knows and
+ * that is on USB right now (`getDevices()`), with the chooser blocked. Returns
+ * false when there is none, or when another mini holds USB by now
+ * (`usbAutoConnectAllowed`). Throws when the connect fails, so the reconnect
+ * daemon retries on its backoff.
+ */
+export async function reconnectKnownDaplink(): Promise<boolean> {
+  if (typeof navigator === 'undefined' || !('usb' in navigator)) return false;
+  const usb = (navigator as unknown as { usb: { getDevices(): Promise<any[]> } }).usb;
+  const devices = await usb.getDevices();
+  if (!devices.some((d) => isDaplinkDevice(d))) return false;
+  if (!usbAutoConnectAllowed(getState())) return false;
+  daplinkAutoConnectInFlight = true;
+  try {
+    const c = await getUsbConnection();
+    // The connect normally reuses an allowed device (no chooser); should it ever
+    // fall through to requestDevice, a background attempt must not pop the OS
+    // picker (see chooser-gate.ts).
+    await withChooserBlocked(() => c.connect());
+    return true;
+  } finally {
+    daplinkAutoConnectInFlight = false;
+  }
+}
+
 /**
  * Keep `jlinkUsbStatus` honest across plug events and page loads:
  *  - on init, an already-authorized J-Link that's present (getDevices) counts
  *    as connected — flashing works without any picker;
  *  - WebUSB 'connect'/'disconnect' events (they only fire for authorized
  *    devices) flip the state as the cable comes and goes.
+ * Both only while no other mini holds USB (`usbAutoConnectAllowed`): a mini 2
+ * plugged in next to a connected mini 1/3 stays out of the way.
  * Called once from `initializeCalliopeConnection`.
  */
 export function initJlinkUsbWatch(): void {
   if (typeof navigator === 'undefined' || !('usb' in navigator)) return;
   const usb = (navigator as any).usb;
   const resume = () => {
+    const s = getState();
+    if (s.userDisconnectedUsb) return;
+    if (!usbAutoConnectAllowed(s) || daplinkAutoConnectInFlight) {
+      appendLog({ direction: 'info', text: 'Calliope mini 2 (J-Link) on USB, but another mini is connected — not taking over.' });
+      return;
+    }
+    appendLog({ direction: 'info', text: 'Calliope mini 2 (J-Link) on USB and authorized — flash link ready.' });
     setJlinkUsbConnected();
     // Re-link the CDC serial silently when its grant survived (no picker, no
     // gesture needed) — the mini 2 counterpart of the DAPLink/BLE reconnect
@@ -610,15 +659,12 @@ export function initJlinkUsbWatch(): void {
   void (async () => {
     try {
       const devices: any[] = await usb.getDevices();
-      if (devices.some((d) => isSeggerJLinkDevice(d)) && !getState().userDisconnectedUsb) {
-        appendLog({ direction: 'info', text: 'Calliope mini 2 (J-Link) still authorized — flash link ready.' });
-        resume();
-      }
+      if (devices.some((d) => isSeggerJLinkDevice(d))) resume();
     } catch { /* ignore */ }
   })();
   try {
     usb.addEventListener('connect', (ev: any) => {
-      if (isSeggerJLinkDevice(ev?.device) && !getState().userDisconnectedUsb) resume();
+      if (isSeggerJLinkDevice(ev?.device)) resume();
     });
     usb.addEventListener('disconnect', (ev: any) => {
       if (isSeggerJLinkDevice(ev?.device)) clearJlinkUsb();

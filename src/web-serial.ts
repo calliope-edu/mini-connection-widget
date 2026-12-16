@@ -215,7 +215,11 @@ async function attemptSilentJlinkResume(): Promise<void> {
     const delays = [1200, 1500, 2000, 3000];
     for (const d of delays) {
       await new Promise((r) => setTimeout(r, d));
-      if (getState().jlinkSerialStatus === 'connected') return;
+      const s = getState();
+      if (s.jlinkSerialStatus === 'connected') return;
+      // A mini 1/3 took the USB link meanwhile (this mini 2 was unplugged and
+      // the other one plugged in): one mini at a time, so stay off.
+      if (s.usbStatus === 'connected' || s.usbStatus === 'connecting' || s.userDisconnectedUsb) return;
       const outcome = await connectJLinkSerial({ silentOnly: true });
       if (outcome === 'connected') {
         appendLog({ direction: 'info', text: 'mini 2 serial resumed after reboot' });

@@ -1,7 +1,7 @@
 import { ConnectionStatus } from '@microbit/microbit-connection';
-import { calliopeState, getState, updateState, SUPPORT, type CalliopeTransport } from './state';
+import { calliopeState, getState, updateState, SUPPORT, mini2OnUsb, type CalliopeTransport } from './state';
 import { appendLog, logFallback } from './log';
-import { awaitUsbPlugConfirm } from './usb-plug';
+import { awaitUsbPlugConfirm, confirmUsbPlug } from './usb-plug';
 import { awaitConnectionChoice } from './connection-choice';
 import { isBleFlashEnabled } from './ble-flash-policy';
 import { connectCalliope } from './connect';
@@ -699,13 +699,25 @@ async function flashCalliopeHybrid(
   // the flash that triggered it must survive the connect.
   setPendingFlash(hex, name, 'usb', opts);
   appendLog({ direction: 'info', text: `Hybrid flash: prompting for USB cable` });
+  const plugged = awaitUsbPlugConfirm(name);
+  // A mini the browser knows connects on its own once plugged in (WebUSB
+  // `connect` event): that answers the prompt, no click needed.
+  const stopWatch = calliopeState.subscribe((st) => {
+    if (st.usbStatus === 'connected' || mini2OnUsb(st)) confirmUsbPlug();
+  });
   try {
-    await awaitUsbPlugConfirm(name);
+    await plugged;
   } catch {
     appendLog({ direction: 'info', text: 'Hybrid flash cancelled by user' });
     clearPendingFlash();
     return 'aborted';
+  } finally {
+    stopWatch();
   }
+  // A mini that connected on its own also fired the pending-flash hook, which
+  // took the intent (and stood back, this flash being in progress): record it
+  // again so a deferred outcome below still resumes it.
+  setPendingFlash(hex, name, 'usb', opts);
   // If BLE is currently connected, the lib needs DAPLink to take over without
   // contention — drop BLE first so it doesn't fight for the device.
   const ble = getBleConn();
@@ -713,6 +725,14 @@ async function flashCalliopeHybrid(
     try { await ble.disconnect(); } catch { /* ignore */ }
   }
   void getUsbConn;
+  // The mini that came is a mini 2 (J-Link): flash it over its own path rather
+  // than open the USB picker of the DAPLink path.
+  const now = getState();
+  if (now.usbStatus !== 'connected' && mini2OnUsb(now)) {
+    const outcome = await flashConnectedMini2(hex, name);
+    clearPendingFlash();
+    return outcome;
+  }
   const outcome = await flashCalliopeViaUsb(hex, name, { forceFullDfu: opts.forceFullDfu });
   if (outcome === 'flashed') {
     clearPendingFlash();

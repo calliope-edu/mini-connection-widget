@@ -232,6 +232,32 @@ export function mini2OnUsb(s: CalliopeState): boolean {
   return s.jlinkUsbStatus === 'connected' || s.jlinkSerialStatus === 'connected';
 }
 
+/**
+ * A Calliope mini holds the USB link: a DAPLink board (mini 1/3) connected,
+ * being connected or flashing, or a mini 2 over its J-Link flash link or CDC
+ * serial (also while its CDC picker is open).
+ */
+export function miniOnUsb(s: CalliopeState): boolean {
+  return s.usbStatus === 'connected'
+    || s.usbStatus === 'connecting'
+    || s.flashTransport === 'usb'
+    || mini2OnUsb(s)
+    || s.jlinkSerialStatus === 'connecting';
+}
+
+/**
+ * One Calliope mini at a time on USB. A mini the browser already knows may
+ * connect on its own (plugged in, page load, reconnect daemon) only while no
+ * mini holds the USB link and the user hasn't disconnected USB on purpose. A
+ * connected mini is never taken over by another one that gets plugged in: the
+ * flash path would otherwise send downloads to whichever board it ranks first
+ * (flash.ts tries the DAPLink board before a mini 2). An explicit "Verbinden"
+ * pick is the user's choice and does not go through this.
+ */
+export function usbAutoConnectAllowed(s: CalliopeState): boolean {
+  return !s.userDisconnectedUsb && !miniOnUsb(s);
+}
+
 function recomputeOverall(s: CalliopeState): CalliopeState {
   let status: CalliopeStatus;
   if (s.flashTransport) status = 'flashing';

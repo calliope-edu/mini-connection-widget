@@ -1,4 +1,4 @@
-import { writable, type Readable } from './store';
+import { get, writable, type Readable } from './store';
 
 /**
  * The hybrid flash path needs UI cooperation: when MakeCode hands us a hex
@@ -17,6 +17,11 @@ const _req = writable<UsbPlugRequest | null>(null);
 export const calliopeUsbPlugRequest: Readable<UsbPlugRequest | null> = {
   subscribe: _req.subscribe,
 };
+
+/** Confirm the open request, as its button would (a mini connected meanwhile). */
+export function confirmUsbPlug(): void {
+  get(_req)?.confirm();
+}
 
 export function awaitUsbPlugConfirm(fileName: string): Promise<void> {
   return new Promise((resolve, reject) => {
