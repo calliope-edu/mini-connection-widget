@@ -65,6 +65,7 @@
  */
 
 import MemoryMap from 'nrf-intel-hex';
+import { connectGatt } from './gatt-connect';
 import { appendLog } from './log';
 import { hexImageFor } from './universal-hex';
 
@@ -631,7 +632,7 @@ async function resolveSessionKind(
     return false;
   }
   try {
-    const server = device.gatt.connected ? device.gatt : await device.gatt.connect();
+    const server = await connectGatt(device);
     const service = await withTimeout(
       server.getPrimaryService(NORDIC_DFU_SERVICE),
       5000,
@@ -678,7 +679,7 @@ async function enterBootloader(
   signal: AbortSignal | undefined,
 ): Promise<void> {
   if (!device.gatt) throw new BluetoothDfuFailedError('Device has no GATT');
-  const server = device.gatt.connected ? device.gatt : await device.gatt.connect();
+  const server = await connectGatt(device);
 
   let service: BluetoothRemoteGATTService;
   try {
@@ -719,7 +720,9 @@ async function enterBootloader(
   // (encryption required) regardless of `MICROBIT_BLE_OPEN` — the security
   // setting is baked in by the SDK config flag `NRF_DFU_BLE_REQUIRES_BONDS`,
   // not by CODAL's global mode. So `startNotifications()` will fail here
-  // with a security error when there is no OS bond. To make BLE-DFU work
+  // with a security error when there is no OS bond. (Opera on Windows reports
+  // it as "Connection already in progress.", and keeps doing so: waiting 20 s
+  // for a pairing did not help with a MakeCode program on a mini 3.) To make BLE-DFU work
   // without a bond you have to rebuild the firmware with
   // `NRF_DFU_BLE_REQUIRES_BONDS=0` (which also flips the buttonless
   // characteristic UUID to 8EC90003 — the widget already tries that as a
@@ -728,7 +731,7 @@ async function enterBootloader(
     await withTimeout(buttonless.startNotifications(), 3000, 'buttonless startNotifications');
     trace('buttonless notifications enabled');
   } catch (e) {
-    trace(`buttonless startNotifications failed: ${(e as Error).message} — likely SDK enforces encrypted CCCD even under MICROBIT_BLE_OPEN`);
+    trace(`buttonless startNotifications failed: ${(e as Error).message} — the characteristic needs an OS pairing, even under MICROBIT_BLE_OPEN`);
     throw e;
   }
 
@@ -793,7 +796,7 @@ async function reconnectToBootloader(
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     try {
       const server = await withTimeout(
-        device.gatt!.connect(),
+        connectGatt(device),
         12000,
         `bootloader reconnect attempt ${i + 1}`,
       );

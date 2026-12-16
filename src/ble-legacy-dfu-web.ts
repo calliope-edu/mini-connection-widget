@@ -35,6 +35,7 @@
  */
 
 import MemoryMap from 'nrf-intel-hex';
+import { connectGatt } from './gatt-connect';
 import { appendLog } from './log';
 import { hexImageFor } from './universal-hex';
 import { BluetoothDfuFailedError, BluetoothDfuServiceMissingError } from './ble-dfu-web';
@@ -231,7 +232,7 @@ async function enterBootloaderV1(
   signal: AbortSignal | undefined,
 ): Promise<void> {
   if (!device.gatt) throw new BluetoothDfuFailedError('Device has no GATT');
-  const server = device.gatt.connected ? device.gatt : await device.gatt.connect();
+  const server = await connectGatt(device);
   const service = await withTimeout(
     server.getPrimaryService(APP_DFU_CONTROL_SERVICE), 5000, 'getPrimaryService(app dfu control)',
   );
@@ -266,7 +267,7 @@ async function reconnectToBootloader(
   for (let i = 0; i < delays.length; i++) {
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     try {
-      const server = await withTimeout(device.gatt!.connect(), 12000, `bootloader reconnect ${i + 1}`);
+      const server = await withTimeout(connectGatt(device), 12000, `bootloader reconnect ${i + 1}`);
       await delay(400);
       if (!device.gatt!.connected) throw new BluetoothDfuFailedError('connection dropped right after connect');
       // Probe the DFU service to confirm the bootloader's GATT is actually up.

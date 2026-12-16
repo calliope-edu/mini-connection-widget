@@ -20,6 +20,7 @@
  */
 
 import MemoryMap from 'nrf-intel-hex';
+import { connectGatt, connectGattStable } from './gatt-connect';
 import { appendLog } from './log';
 import { hexImages } from './universal-hex';
 
@@ -110,6 +111,20 @@ export class BluetoothPartialFlashServiceMissingError extends Error {
   }
 }
 
+/**
+ * The service answers, but the running program has no memory map for it: the
+ * ML data program and other firmware built without addlayouttable.py. That is
+ * the device's real answer and not a stale GATT view, so a reconnect can't
+ * change it; only a full flash can.
+ */
+export class BluetoothPartialFlashNoLayoutTableError extends BluetoothPartialFlashServiceMissingError {
+  constructor() {
+    super();
+    this.message = 'The program on the Calliope has no partial-flash layout table';
+    this.name = 'BluetoothPartialFlashNoLayoutTableError';
+  }
+}
+
 // ---- High-level entry point ------------------------------------------------
 
 export type BluetoothFlashPhase =
@@ -181,6 +196,7 @@ export async function flashOverBluetoothWeb(
 }
 
 function isRetryableFlashError(err: unknown): boolean {
+  if (err instanceof BluetoothPartialFlashNoLayoutTableError) return false;
   if (err instanceof BluetoothPartialFlashServiceMissingError) return true;
   // Timeouts on writeNoNotify / openCharacteristic surface as plain Errors
   // with a "timeout: …" prefix. They almost always mean Chrome's GATT cache
@@ -201,9 +217,7 @@ async function runOnce(
   phase: (p: BluetoothFlashPhase) => void,
   trace: (m: string) => void,
 ): Promise<void> {
-  const server = opts.device.gatt!.connected
-    ? opts.device.gatt!
-    : await opts.device.gatt!.connect();
+  const server = await connectGatt(opts.device);
 
   const session = new BluetoothPartialFlashSession(server);
   let switchedMode = false;
@@ -222,11 +236,17 @@ async function runOnce(
         switchedMode = true;
         phase('pairing-mode-switch');
         opts.onProgress?.(0.08);
-        await refreshGatt(opts.device);
+        // The mini is rebooting, so this first connect may well fail; the
+        // attempts below go on from there.
+        try {
+          await refreshGatt(opts.device);
+        } catch (err) {
+          trace(`refresh after the mode switch failed: ${(err as Error).message}`);
+        }
         phase('reconnecting');
         for (let i = 0; i < 6; i++) {
           try {
-            const s = await opts.device.gatt!.connect();
+            const s = await connectGatt(opts.device);
             opts.onProgress?.(0.12);
             return s;
           } catch (err) {
@@ -259,7 +279,7 @@ async function refreshGatt(device: BluetoothDevice): Promise<void> {
     // get back the stale GATT view we tried to discard.
     await delay(400);
   }
-  await device.gatt.connect();
+  await connectGattStable(device);
 }
 
 // ---- Hex parsing -----------------------------------------------------------
@@ -640,7 +660,7 @@ class BluetoothPartialFlashSession {
     // wrong app on the device.
     if (dal.start === 0 && dal.end === 0) {
       log('DAL region reports zero range — device has no partial-flash layout table');
-      throw new BluetoothPartialFlashServiceMissingError();
+      throw new BluetoothPartialFlashNoLayoutTableError();
     }
 
     const parsed = images.find((i) => arraysEqual(dal.hash, i.dalHash));
@@ -653,7 +673,7 @@ class BluetoothPartialFlashSession {
 
     if (mc.start === 0 && mc.end === 0) {
       log('MakeCode region reports zero range — partial-flash layout table malformed');
-      throw new BluetoothPartialFlashServiceMissingError();
+      throw new BluetoothPartialFlashNoLayoutTableError();
     }
 
     if (arraysEqual(mc.hash, parsed.makeCodeHash)) {

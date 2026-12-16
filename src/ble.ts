@@ -14,6 +14,7 @@ import {
   SUPPORT,
   type CalliopeStatus,
 } from './state';
+import { connectGattStable } from './gatt-connect';
 import { appendLog } from './log';
 import { stripMakeCodeMetadata } from './helpers';
 import { startHeartbeat, stopHeartbeat } from './serial';
@@ -655,7 +656,7 @@ export async function flashCalliopeViaBle(hex: string, name: string): Promise<vo
         ? 'DAL mismatch'
         : err instanceof BluetoothPartialFlashInvalidHexError
         ? 'no MakeCode marker (non-MakeCode hex)'
-        : 'partial-flash service missing';
+        : err.message;
       appendLog({ direction: 'info', text: `BLE partial flash impossible (${reason})` });
       throw err;
     }
@@ -723,9 +724,16 @@ export async function flashCalliopeViaBleDfu(
   // post-reboot reconnect is to the same device handle (the bootloader keeps the
   // app's BD_ADDR). Requires a Calliope mini flashed with that bootloader.
   const LEGACY_MICROBIT_DFU_CONTROL = 'e95d93b0-251d-470a-a062-fa1922dfa9a8';
-  const hasLegacyDfu = device.gatt?.connected
-    ? await deviceHasService(device, LEGACY_MICROBIT_DFU_CONTROL)
-    : false;
+  //
+  // The partial flash before this may have left the link down. Without one,
+  // every probe below answers "no such service", and a mini that could be
+  // flashed would be sent to USB.
+  try {
+    await connectGattStable(device);
+  } catch (err) {
+    throw new BluetoothDfuFailedError(`no Bluetooth link for the full flash: ${(err as Error)?.message ?? err}`);
+  }
+  const hasLegacyDfu = await deviceHasService(device, LEGACY_MICROBIT_DFU_CONTROL);
   if (hasLegacyDfu) {
     appendLog({
       direction: 'info',
