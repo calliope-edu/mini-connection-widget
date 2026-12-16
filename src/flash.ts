@@ -489,7 +489,7 @@ async function flashOverBle(
       : err instanceof BluetoothPartialFlashInvalidHexError
       ? 'hex has neither MakeCode nor MicroPython layout-table marker'
       : err instanceof BluetoothPartialFlashServiceMissingError
-      ? 'partial-flash service missing'
+      ? err.message
       : `transient BLE error: ${(err as Error)?.message ?? err}`;
     logFallback(`BLE partial flash failed (${reason}) — trying full BLE-DFU flash.`);
     markExpectedReboot(45_000);

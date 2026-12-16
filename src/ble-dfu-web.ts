@@ -65,7 +65,7 @@
  */
 
 import MemoryMap from 'nrf-intel-hex';
-import { connectGatt } from './gatt-connect';
+import { connectGatt, startNotificationsPaired } from './gatt-connect';
 import { appendLog } from './log';
 import { hexImageFor } from './universal-hex';
 
@@ -726,10 +726,10 @@ async function enterBootloader(
   // characteristic UUID to 8EC90003 — the widget already tries that as a
   // fallback in the getCharacteristic loop above).
   try {
-    await withTimeout(buttonless.startNotifications(), 3000, 'buttonless startNotifications');
+    await startNotificationsPaired(buttonless, 3000, 'buttonless startNotifications');
     trace('buttonless notifications enabled');
   } catch (e) {
-    trace(`buttonless startNotifications failed: ${(e as Error).message} — likely SDK enforces encrypted CCCD even under MICROBIT_BLE_OPEN`);
+    trace(`buttonless startNotifications failed: ${(e as Error).message} — the characteristic needs an OS pairing, even under MICROBIT_BLE_OPEN`);
     throw e;
   }
 

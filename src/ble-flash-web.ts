@@ -20,7 +20,7 @@
  */
 
 import MemoryMap from 'nrf-intel-hex';
-import { connectGatt } from './gatt-connect';
+import { connectGatt, connectGattStable, startNotificationsPaired } from './gatt-connect';
 import { appendLog } from './log';
 import { hexImages } from './universal-hex';
 
@@ -111,6 +111,20 @@ export class BluetoothPartialFlashServiceMissingError extends Error {
   }
 }
 
+/**
+ * The service answers, but the running program has no memory map for it: the
+ * ML data program and other firmware built without addlayouttable.py. That is
+ * the device's real answer and not a stale GATT view, so a reconnect can't
+ * change it; only a full flash can.
+ */
+export class BluetoothPartialFlashNoLayoutTableError extends BluetoothPartialFlashServiceMissingError {
+  constructor() {
+    super();
+    this.message = 'The program on the Calliope has no partial-flash layout table';
+    this.name = 'BluetoothPartialFlashNoLayoutTableError';
+  }
+}
+
 // ---- High-level entry point ------------------------------------------------
 
 export type BluetoothFlashPhase =
@@ -182,6 +196,7 @@ export async function flashOverBluetoothWeb(
 }
 
 function isRetryableFlashError(err: unknown): boolean {
+  if (err instanceof BluetoothPartialFlashNoLayoutTableError) return false;
   if (err instanceof BluetoothPartialFlashServiceMissingError) return true;
   // Timeouts on writeNoNotify / openCharacteristic surface as plain Errors
   // with a "timeout: …" prefix. They almost always mean Chrome's GATT cache
@@ -264,7 +279,7 @@ async function refreshGatt(device: BluetoothDevice): Promise<void> {
     // get back the stale GATT view we tried to discard.
     await delay(400);
   }
-  await connectGatt(device);
+  await connectGattStable(device);
 }
 
 // ---- Hex parsing -----------------------------------------------------------
@@ -645,7 +660,7 @@ class BluetoothPartialFlashSession {
     // wrong app on the device.
     if (dal.start === 0 && dal.end === 0) {
       log('DAL region reports zero range — device has no partial-flash layout table');
-      throw new BluetoothPartialFlashServiceMissingError();
+      throw new BluetoothPartialFlashNoLayoutTableError();
     }
 
     const parsed = images.find((i) => arraysEqual(dal.hash, i.dalHash));
@@ -658,7 +673,7 @@ class BluetoothPartialFlashSession {
 
     if (mc.start === 0 && mc.end === 0) {
       log('MakeCode region reports zero range — partial-flash layout table malformed');
-      throw new BluetoothPartialFlashServiceMissingError();
+      throw new BluetoothPartialFlashNoLayoutTableError();
     }
 
     if (arraysEqual(mc.hash, parsed.makeCodeHash)) {
@@ -800,7 +815,7 @@ class BluetoothPartialFlashSession {
       3000,
       'getCharacteristic(partial-flashing)',
     );
-    await withTimeout(ch.startNotifications(), 3000, 'startNotifications');
+    await startNotificationsPaired(ch, 3000, 'startNotifications');
     ch.addEventListener('characteristicvaluechanged', this.onNotify);
     this.characteristic = ch;
   }
