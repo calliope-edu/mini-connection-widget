@@ -1085,6 +1085,10 @@ class BluetoothPartialFlashSession {
           log(`device still answers ${since()} after the reset command — sending it again`);
           continue;
         }
+        if (gone()) {
+          log(`device disconnected after ${since()}`);
+          return;
+        }
         log(`device stopped answering — waiting for the browser to notice the dropped link`);
         if (await waitUntil(gone, Math.max(0, T.linkLossMs - (Date.now() - writtenAt)))) {
           log(`device disconnected after ${since()}`);
