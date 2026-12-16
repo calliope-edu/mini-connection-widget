@@ -18,7 +18,6 @@
    * flashing) and coloured only through
    * `--cui-*` tokens, so it follows the host's light or dark theme.
    */
-  import { untrack } from 'svelte';
   import { Badge, Button, Icon, IconButton, ProgressBar } from '@calliope-edu/ui';
   import { calliopeState } from '../state';
   import { connectCalliope, disconnectAndForget, disconnectUsbKeepPermission } from '../connect';
@@ -27,6 +26,7 @@
   import { connectionTransferProgram, connectionRearmInputs } from '../connection-banner-extra';
   import { connectLabels, connectionErrorText, mergeLabels, type ConnectLabels } from './labels';
   import { extractFriendlyName, friendlyNameToPattern, patternToFriendlyName } from '../friendly-name';
+  import { emptyPattern, namePattern, prefillNamePattern, setNamePattern } from '../name-pattern';
   import MiniNamePattern from './MiniNamePattern.svelte';
   import PatternPad from './PatternPad.svelte';
   import CommsPanel from './CommsPanel.svelte';
@@ -168,32 +168,14 @@
   // exactly like the histogram the Calliope shows in pairing mode. Drawing it
   // both names the device for the chooser filter and gates "Verbinden".
 
-  function emptyPattern(): boolean[][] {
-    return Array.from({ length: 5 }, () => Array<boolean>(5).fill(false));
-  }
-  let pattern = $state<boolean[][]>(emptyPattern());
-  const patternName = $derived(patternToFriendlyName(pattern));
+  // The drawing lives in name-pattern.ts, so it outlasts this panel.
+  const patternName = $derived(patternToFriendlyName($namePattern));
   const patternComplete = $derived(patternName !== null);
 
   // Pre-fill the pad from the connected device's friendly name (captured over
-  // USB) so a follow-up BLE connect is pre-aimed at the same Calliope. Only
-  // re-fires when the name itself changes, so manual edits aren't clobbered.
-  let lastPrefill: string | undefined = undefined;
+  // USB) so a follow-up BLE connect is pre-aimed at the same Calliope.
   $effect(() => {
-    // Track only the connection signals; the prefill bookkeeping (reading the
-    // last-applied name + writing the pad) is done untracked so it can't loop
-    // and stays out of the reactive graph — manual pad edits aren't undone.
-    const fn = s.friendlyName;
-    const usbConnected = s.usbStatus === 'connected';
-    untrack(() => {
-      if (usbConnected && fn && fn !== lastPrefill) {
-        const g = friendlyNameToPattern(fn);
-        if (g) {
-          pattern = g;
-          lastPrefill = fn;
-        }
-      }
-    });
+    if (s.usbStatus === 'connected' && s.friendlyName) prefillNamePattern(s.friendlyName);
   });
 
   // The pad only makes sense in web mode: in native mode the host app owns
@@ -395,7 +377,7 @@
             {/if}
           {:else}
             <div class="pattern-wrap">
-              <PatternPad value={pattern} onchange={(g) => (pattern = g)} size={132} disabled={bleBusy} labels={labelsProp} />
+              <PatternPad value={$namePattern} onchange={setNamePattern} size={132} disabled={bleBusy} labels={labelsProp} />
               {#if !advanced}
                 <p class="hint pattern-hint">{labels.patternHint}</p>
               {/if}
