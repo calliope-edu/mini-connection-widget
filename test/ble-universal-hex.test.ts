@@ -7,6 +7,7 @@ import { extractAppBin } from '../src/ble-dfu-web.ts';
 import {
   BluetoothPartialFlashDalMismatchError,
   BluetoothPartialFlashInvalidHexError,
+  BluetoothPartialFlashStaleLayoutError,
   flashOverBluetoothWeb,
   parseImagesForPartialFlash,
 } from '../src/ble-flash-web.ts';
@@ -54,11 +55,26 @@ const V1_ONLY = createUniversalHex([{ hex: V1_HEX, boardId: microbitBoardId.V1 }
 const V2_ONLY = createUniversalHex([{ hex: V2_HEX, boardId: microbitBoardId.V2 }]);
 
 /**
+ * What the mini's runtime reports besides the DAL hash. By default the layout
+ * of the program it runs: its runtime ends where the MakeCode region starts.
+ */
+interface Layout {
+  /** End of the runtime region (the running program's `FLASH_PROGRAM_END`). */
+  runtimeEnd?: number;
+  /** Where the runtime found the MakeCode marker: the MakeCode region's start. */
+  markerAt?: number;
+  /** The MakeCode hash after that marker. */
+  makeCodeHash?: Uint8Array;
+}
+
+/**
  * A Calliope mini in pairing mode that speaks the partial-flashing protocol:
  * reports the given DAL hash, acknowledges each 64-byte block and keeps what
  * was written.
  */
-function fakeMini(b: Board, reportedDalHash = dalHash(b), regionBytes = REGION_BYTES) {
+function fakeMini(b: Board, reportedDalHash = dalHash(b), regionBytes = REGION_BYTES, layout: Layout = {}) {
+  const markerAt = layout.markerAt ?? b.makeCode;
+  const runtimeEnd = layout.runtimeEnd ?? markerAt;
   const flash = new Map<number, number>();
   let finished = false;
   let block: Uint8Array[] = [];
@@ -78,10 +94,10 @@ function fakeMini(b: Board, reportedDalHash = dalHash(b), regionBytes = REGION_B
     if (data[0] === 0x00) { // region info: 1 = DAL, 2 = MakeCode
       const out = new DataView(new ArrayBuffer(18));
       out.setUint8(1, data[1]);
-      out.setUint32(2, data[1] === 1 ? b.app : b.makeCode);
-      out.setUint32(6, data[1] === 1 ? b.makeCode : b.makeCode + regionBytes);
+      out.setUint32(2, data[1] === 1 ? b.app : markerAt);
+      out.setUint32(6, data[1] === 1 ? runtimeEnd : markerAt + regionBytes);
       const bytes = new Uint8Array(out.buffer);
-      bytes.set(data[1] === 1 ? reportedDalHash : new Uint8Array(8).fill(0xee), 10);
+      bytes.set(data[1] === 1 ? reportedDalHash : layout.makeCodeHash ?? new Uint8Array(8).fill(0xee), 10);
       return [...bytes];
     }
     if (data[0] === 0x01) { // flash data: 4 packets of 16 bytes, then an ack
@@ -138,6 +154,45 @@ test('partial flash: no image with the DAL hash of the device is a DAL mismatch,
     BluetoothPartialFlashDalMismatchError,
   );
   assert.equal(mini.written().length, 0);
+});
+
+// Blocks put on over Bluetooth onto a mini that ran a MakeCode program: the
+// MakeCode program's marker and hashes stay in flash behind Blocks, which
+// reports them as its own (measured on a mini 3, 2026-12-16: Blocks' runtime
+// ends at 0x3dd04, the stale marker sits at 0x46000).
+const BLOCKS_OVER_MAKECODE: Layout = { runtimeEnd: 0x3dd04 - 0x46000 + MINI_3.makeCode };
+
+test('partial flash: a stale layout behind another program goes to the full flash, nothing is written', async () => {
+  const mini = fakeMini(MINI_3, dalHash(MINI_3), REGION_BYTES, BLOCKS_OVER_MAKECODE);
+  await assert.rejects(
+    flashOverBluetoothWeb({ device: mini.device, hex: UNIVERSAL }),
+    BluetoothPartialFlashStaleLayoutError,
+  );
+  assert.equal(mini.written().length, 0);
+  assert.ok(!mini.finished());
+});
+
+test('partial flash: a stale layout with the same program\'s hash is not taken for "already on the mini"', async () => {
+  // Without the layout check the identical hash would reset the mini and
+  // report success while Blocks keeps running.
+  const sameProgram = { ...BLOCKS_OVER_MAKECODE, makeCodeHash: new Uint8Array(8).fill(MINI_3.fill) };
+  const mini = fakeMini(MINI_3, dalHash(MINI_3), REGION_BYTES, sameProgram);
+  await assert.rejects(
+    flashOverBluetoothWeb({ device: mini.device, hex: V2_HEX }),
+    BluetoothPartialFlashStaleLayoutError,
+  );
+});
+
+test('partial flash: a stale layout is a DAL mismatch to the callers, which then do the full flash', () => {
+  assert.ok(new BluetoothPartialFlashStaleLayoutError() instanceof BluetoothPartialFlashDalMismatchError);
+});
+
+test('partial flash: the runtime ending inside the page before the program is the layout of the program on the mini', async () => {
+  // MakeCode 9 on a mini 3: runtime ends at 0x45e84, program at 0x46000.
+  const mini = fakeMini(MINI_3, dalHash(MINI_3), REGION_BYTES, { runtimeEnd: MINI_3.makeCode - 0x17c });
+  await flashOverBluetoothWeb({ device: mini.device, hex: V2_HEX });
+  assert.equal(mini.firstAddress(), MINI_3.makeCode);
+  assert.ok(mini.finished());
 });
 
 test('partial flash: an image without MakeCode data does not stand in the way of the other', () => {

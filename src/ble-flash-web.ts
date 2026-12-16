@@ -89,6 +89,20 @@ export class BluetoothPartialFlashDalMismatchError extends Error {
 }
 
 /**
+ * The device reports the hashes of a MakeCode program it no longer runs: an
+ * earlier program's layout table left in flash behind the running one (see
+ * `deviceLayoutMatchesImage`). A DAL mismatch in effect: the runtime on the
+ * device isn't the one the hex was built for, so only a full flash helps.
+ */
+export class BluetoothPartialFlashStaleLayoutError extends BluetoothPartialFlashDalMismatchError {
+  constructor() {
+    super();
+    this.message = 'The partial-flash layout on the Calliope belongs to an earlier program';
+    this.name = 'BluetoothPartialFlashStaleLayoutError';
+  }
+}
+
+/**
  * The hex file doesn't contain the MakeCode magic marker — i.e. it isn't a
  * MakeCode-compiled binary. Partial flashing only works for MakeCode hexes.
  */
@@ -350,6 +364,49 @@ export function partialFlashLength(
   }
   if (dataEnd <= region.start) return whole;
   return Math.min(whole, Math.ceil((dataEnd - region.start) / 64) * 64);
+}
+
+/**
+ * Whether the MakeCode layout the device reports belongs to the program it
+ * runs, so a partial flash would actually replace that program.
+ *
+ * The runtime (CODAL on a mini 3, DAL on a mini 1/2) looks for MakeCode's
+ * magic marker page by page, from the first page at or after the end of its
+ * own image (`FLASH_PROGRAM_END`) up to the scratch page, and reports what it
+ * finds (`MicroBitMemoryMap::findHashes()`): the runtime region as
+ * `APP_START..FLASH_PROGRAM_END`, the MakeCode region as starting where the
+ * marker was found, and the two hashes that follow the marker. A full flash
+ * over Bluetooth only rewrites as much flash as the new program needs, so
+ * when Blocks or the ML data program goes onto a mini that ran a MakeCode
+ * program, the earlier program's marker stays further on in flash, and the
+ * new program reports the earlier MakeCode program's hashes. A partial flash
+ * of a MakeCode hex then passes the hash checks and writes the MakeCode part
+ * into flash the running program never looks at: it reports success and the
+ * mini still runs Blocks (measured on a mini 3, 2026-12-16: Blocks reports
+ * its runtime end as 0x3dd04, the ML data program 0x3af3c, a MakeCode 9
+ * program 0x45e84; the stale marker sat at 0x46000).
+ *
+ * In a MakeCode hex the marker sits at the start of the first page after its
+ * runtime (`image.baseAddr`). The layout is the running program's own when
+ * the device found the marker at that address and its runtime ends less than
+ * 4 KB before it. On a mini 3 (4 KB pages, `FLASH_PROGRAM_END` includes the
+ * initialised data) that is exactly "in the page before the marker". On a
+ * mini 1/2 (1 KB pages) the DAL reports `__etext`, without the initialised
+ * data that follows it, so the marker can be a page or two further on; 4 KB
+ * still tells the runtime of another program apart, which ends tens of KB
+ * away (Blocks vs MakeCode).
+ *
+ * A MicroPython layout table states its regions itself, so there is no
+ * runtime end to compare with; MicroPython images always pass.
+ */
+export function deviceLayoutMatchesImage(
+  image: Pick<ParsedHex, 'baseAddr' | 'kind'>,
+  dal: { end: number },
+  mc: { start: number },
+): boolean {
+  if (image.kind !== 'makecode') return true;
+  const gap = image.baseAddr - dal.end;
+  return mc.start === image.baseAddr && gap >= 0 && gap < 0x1000;
 }
 
 export function parseMakeCodeHex(hex: string): ParsedHex {
@@ -724,6 +781,15 @@ class BluetoothPartialFlashSession {
     if (mc.start === 0 && mc.end === 0) {
       log('MakeCode region reports zero range — partial-flash layout table malformed');
       throw new BluetoothPartialFlashNoLayoutTableError();
+    }
+
+    // The hashes can be a stale MakeCode program's that a full flash left
+    // behind the running program (see deviceLayoutMatchesImage). Checked
+    // before the identical-hash shortcut, which would otherwise skip the
+    // flash just as silently.
+    if (!deviceLayoutMatchesImage(parsed, dal, mc)) {
+      log(`layout on device doesn't fit the file: runtime ends at 0x${dal.end.toString(16)}, MakeCode marker at 0x${mc.start.toString(16)}, file expects the marker at 0x${parsed.baseAddr.toString(16)} — stale layout table of an earlier program`);
+      throw new BluetoothPartialFlashStaleLayoutError();
     }
 
     if (arraysEqual(mc.hash, parsed.makeCodeHash)) {
