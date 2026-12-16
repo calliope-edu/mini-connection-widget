@@ -3,6 +3,10 @@
 As of 2026-12-16. Research in the repositories, then measurements on a real mini 3 with this PC's
 Chrome and the widget's own code (see [Measured on a real mini 3](#measured-on-a-real-mini-3)).
 
+Since then, `calliope-main` has fixed three of the widget faults described here: the partial flash sends only
+the program (#32), no longer reports success on a stale layout table (#33), and finds the mini again after
+its restart into pairing mode (#34). The measurements below were taken before those changes.
+
 How sure each statement is:
 
 - **[binary]** read from the built bootloader or hex file, or from the hosted editor
@@ -36,7 +40,8 @@ How sure each statement is:
 5. **Two faults in the widget showed up on the way** [measured]: a partial flash can report success
    without changing the program (stale layout table), and the partial flash of a MakeCode 9 program
    sends 180 KB instead of a few KB, so it takes longer than a full flash. See
-   [Faults found in the widget](#faults-found-in-the-widget).
+   [Faults found in the widget](#faults-found-in-the-widget). Both are fixed on `calliope-main` since
+   (#33, #32).
 
 ## How a program gets onto the mini over Bluetooth
 
@@ -289,10 +294,11 @@ See the next section for why.
    (`programType === 'blocks'`) needs the Blocks probe to have run and does not cover the ML data program or
    anything else. A cheap check: the device reports the end of its runtime region (`0x3dd04` for Blocks,
    `0x3af3c` for the ML data program, `0x45e84` for MakeCode 9); the hex's own layout table has the end it
-   expects.
+   expects. *Fixed since by #33.*
 2. **The partial flash of a MakeCode 9 program sends the whole MakeCode region.** The mini reports that
    region as `0x46000–0x73000` (180 KB), and the widget streams all of it, padded with `0xFF`, although the
-   program is about 3.7 KB. 134–164 s instead of a few seconds, slower than a full flash.
+   program is about 3.7 KB. 134–164 s instead of a few seconds, slower than a full flash. *Fixed since by
+   #32.*
 3. **Programs that need a pairing get no clear message.** The error is "Connection already in progress.",
    then the USB prompt. PR #31 improves the log line, not what the user sees.
 4. Fixed by PR #31, confirmed here: the ML data program put on over USB has no layout table, and
@@ -307,8 +313,8 @@ at all.
 | # | Issue | Where the fix goes | Bug or by design |
 |---|---|---|---|
 | 1 | Not what users get: live is 8.1 | release | release question |
-| 2 | Partial flash reports success, program unchanged | widget (or Blocks/ML builds) | bug |
-| 3 | Partial flash sends 180 KB | widget | cost of a deliberate choice |
+| 2 | Partial flash reports success, program unchanged | widget (or Blocks/ML builds) | bug, fixed since by #33 |
+| 3 | Partial flash sends 180 KB | widget | cost of a deliberate choice, fixed since by #32 |
 | 4 | ML data program from USB → MakeCode 9 ends at the USB prompt | widget, PR #31 | bug, fixed in the PR |
 | 5 | Program with touch pins can hang after a full flash | – | not reproduced with v9: belongs to our own bootloader builds |
 | 6 | Mini 1/2: no Bluetooth flash from the browser at all | v9 mini 1/2 build, bootloader, widget | bug [measured on a mini 2] |
@@ -468,7 +474,8 @@ A Calliope mini 2 is a mini 1/2 for the widget; it asks once whether it is a min
 2. Transfer MakeCode 9 program B over Bluetooth.
 3. Widget log: runtime hash on the mini equals the file's, MakeCode region `0x34400–0x3bbff`, restart into
    pairing mode, then twice `Calliope is not exposing the partial-flashing service`, then the full flash,
-   which fails as in A. Measured once.
+   which fails as in A. Measured once, before #34. #34 fixes the same symptom on the mini 3 (the widget
+   gave up before the mini was back after its restart); whether it also cures the mini 2 is not retested.
 
 **What would fix it, in order**
 
