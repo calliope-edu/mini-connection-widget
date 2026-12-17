@@ -59,6 +59,7 @@ const Op = {
   ReceiveFirmwareImage: 0x03,
   ValidateFirmware: 0x04,
   ActivateImageAndReset: 0x05,
+  ReportReceivedImageSize: 0x07,
   PacketReceiptNotifReq: 0x08,
   Response: 0x10,
   PacketReceiptNotif: 0x11,
@@ -88,6 +89,19 @@ const PACKET_SIZE = 20;
  * Chrome doesn't overrun the bootloader's small RX buffer. 8 mirrors the
  * upstream/Nordic default. */
 const PRN_INTERVAL = 8;
+
+/** How long a packet-receipt notification (or, after the last packet, the
+ * RECEIVE_FIRMWARE response) may take before the stream counts as stalled.
+ * A PRN normally arrives 100–200 ms after its batch; on a busy radio we have
+ * seen gaps of up to 2 s that recovered by themselves. */
+const STALL_MS = 4000;
+
+/** Timing knobs; tests shorten them. */
+export const legacyDfuTiming = { stallMs: STALL_MS };
+
+/** How often a stalled stream may be re-synchronised with the bootloader's
+ * own byte count (REPORT_RECEIVED_IMAGE_SIZE) before the DFU gives up. */
+const MAX_RESYNCS = 12;
 
 // ---- Public entry point ----------------------------------------------------
 
@@ -195,24 +209,18 @@ export async function flashOverLegacyDfuWeb(opts: FlashOverLegacyDfuOptions): Pr
     trace('init packet accepted');
 
     // Request packet-receipt notifications every PRN_INTERVAL packets.
-    const prn = new Uint8Array(3);
-    prn[0] = Op.PacketReceiptNotifReq;
-    new DataView(prn.buffer).setUint16(1, PRN_INTERVAL, true);
-    await writeControl(ctx, Array.from(prn), trace);
+    await requestPrn(ctx, trace);
 
-    // RECEIVE_FIRMWARE_IMAGE, then stream the app bytes.
+    // RECEIVE_FIRMWARE_IMAGE, then stream the app bytes. The bootloader answers
+    // RECEIVE_FIRMWARE only after the last byte is in flash, i.e. after the
+    // whole stream (a minute or more for a big program), so this response has
+    // no timer of its own: streamFirmware waits for it with its own stall check.
     phase('flashing');
     abortIfNeeded();
-    // The bootloader answers RECEIVE_FIRMWARE_IMAGE only once the whole image
-    // is in, so the wait has to cover the stream: about 1 KB/s over the mini
-    // 1/2's 20-byte packets (measured on a mini 2, 2026-12-17), allowed down to
-    // half that. A plain 20 s rejected every program over ~20 KB at the end.
-    const firmwareResp = ctx.awaitResponse(Op.ReceiveFirmwareImage, 20_000 + appBin.length * 2);
-    // Rejected early by a drop, it is awaited only after the stream has thrown.
-    firmwareResp.catch(() => { /* awaited below */ });
+    const firmwareResp = ctx.awaitResponse(Op.ReceiveFirmwareImage, null);
+    firmwareResp.catch(() => { /* surfaced by streamFirmware */ });
     await writeControl(ctx, [Op.ReceiveFirmwareImage], trace);
-    await streamFirmware(ctx, appBin, (sent, total) => opts.onProgress?.(sent / total), trace, opts.signal);
-    await firmwareResp;
+    await streamFirmware(ctx, appBin, firmwareResp, (sent, total) => opts.onProgress?.(sent / total), trace, opts.signal);
     trace('firmware image received by bootloader');
 
     // VALIDATE then ACTIVATE_AND_RESET (the device reboots into the new app).
@@ -220,7 +228,14 @@ export async function flashOverLegacyDfuWeb(opts: FlashOverLegacyDfuOptions): Pr
     abortIfNeeded();
     const validateResp = ctx.awaitResponse(Op.ValidateFirmware);
     await writeControl(ctx, [Op.ValidateFirmware], trace);
-    await validateResp;
+    try {
+      await validateResp;
+    } catch (e) {
+      if (ctx.resyncs > 0) {
+        trace(`validate failed after ${ctx.resyncs} stream resync(s) — a packet in the middle was lost`);
+      }
+      throw e;
+    }
     trace('firmware validated');
     // ACTIVATE_AND_RESET reboots the device immediately, so the
     // write-with-response ACK never returns and the GATT op rejects with a
@@ -322,14 +337,21 @@ async function reconnectToBootloader(
 interface LegacyDfuContext {
   control: BluetoothRemoteGATTCharacteristic;
   packet: BluetoothRemoteGATTCharacteristic;
-  /** Await the next control-point RESPONSE (0x10) for the given request opcode. */
-  awaitResponse: (requestOpcode: number, timeoutMs?: number) => Promise<Uint8Array>;
-  /** Await the next packet-receipt notification (0x11). */
-  awaitPrn: (timeoutMs?: number) => Promise<number>;
+  /** Await the control-point RESPONSE (0x10) for the given request opcode.
+   * `timeoutMs` null: no timer (the caller bounds the wait itself). */
+  awaitResponse: (requestOpcode: number, timeoutMs?: number | null) => Promise<Uint8Array>;
+  /** Highest byte count a packet-receipt notification (0x11) has reported. */
+  prnBytes: number;
+  /** Resolve once a PRN reports at least `bytes`; false after `timeoutMs`. */
+  awaitPrnBytes: (bytes: number, timeoutMs: number) => Promise<boolean>;
   dispose: () => void;
   disconnected: boolean;
-  rejectPending: ((e: unknown) => void) | null;
-  /** Reject the in-flight response AND every queued PRN waiter (disconnect path). */
+  /** Stream re-synchronisations so far (see streamFirmware). */
+  resyncs: number;
+  /** PRNs that arrived before we started waiting for them (Chrome may deliver
+   * the notification before it resolves the write that triggered it). */
+  earlyPrns: number;
+  /** Reject every pending response and PRN waiter (disconnect path). */
   rejectAllPending: (e: unknown) => void;
 }
 
@@ -347,44 +369,48 @@ async function openLegacyDfuChannel(
   const packet = await withTimeout(service.getCharacteristic(LEGACY_DFU_PACKET), 3000, 'getCharacteristic(packet)');
 
   // Notification dispatch: the control point carries both command responses
-  // (0x10) and packet-receipt notifications (0x11). Queue them and let
-  // awaitResponse/awaitPrn pick the next matching one.
-  const responseWaiters: Array<{ opcode: number; resolve: (v: Uint8Array) => void; reject: (e: unknown) => void }> = [];
-  const prnWaiters: Array<{ resolve: (n: number) => void; reject: (e: unknown) => void }> = [];
+  // (0x10) and packet-receipt notifications (0x11). A response goes to the
+  // oldest waiter for its request opcode (RECEIVE_FIRMWARE stays pending for
+  // the whole stream while REPORT_RECEIVED_IMAGE_SIZE may be asked meanwhile).
+  // PRNs carry the bootloader's cumulative byte count; a late one is harmless.
+  type ResponseWaiter = { opcode: number; resolve: (v: Uint8Array) => void; reject: (e: unknown) => void };
+  type PrnWaiter = { bytes: number; resolve: (ok: boolean) => void; reject: (e: unknown) => void };
+  const responseWaiters: ResponseWaiter[] = [];
+  const prnWaiters: PrnWaiter[] = [];
+  const remove = <T>(list: T[], item: T) => {
+    const idx = list.indexOf(item);
+    if (idx >= 0) list.splice(idx, 1);
+  };
 
   const ctx: LegacyDfuContext = {
-    control, packet, disconnected: false, rejectPending: null,
+    control, packet, disconnected: false, prnBytes: 0, resyncs: 0, earlyPrns: 0,
     awaitResponse: (requestOpcode, timeoutMs = 20000) =>
       new Promise<Uint8Array>((resolve, reject) => {
-        const timer = setTimeout(() => {
-          const idx = responseWaiters.findIndex((w) => w.resolve === wrappedResolve);
-          if (idx >= 0) responseWaiters.splice(idx, 1);
+        const timer = timeoutMs === null ? undefined : setTimeout(() => {
+          remove(responseWaiters, waiter);
           reject(new BluetoothDfuFailedError(`Timed out waiting for response to opcode 0x${requestOpcode.toString(16)}`));
         }, timeoutMs);
-        const wrappedResolve = (v: Uint8Array) => { clearTimeout(timer); ctx.rejectPending = null; resolve(v); };
-        const wrappedReject = (e: unknown) => { clearTimeout(timer); ctx.rejectPending = null; reject(e); };
-        ctx.rejectPending = wrappedReject;
-        responseWaiters.push({ opcode: requestOpcode, resolve: wrappedResolve, reject: wrappedReject });
+        const waiter: ResponseWaiter = {
+          opcode: requestOpcode,
+          resolve: (v) => { clearTimeout(timer); resolve(v); },
+          reject: (e) => { clearTimeout(timer); reject(e); },
+        };
+        responseWaiters.push(waiter);
       }),
-    awaitPrn: (timeoutMs = 20000) =>
-      new Promise<number>((resolve, reject) => {
-        const timer = setTimeout(() => {
-          const idx = prnWaiters.findIndex((w) => w.resolve === wrappedResolve);
-          if (idx >= 0) prnWaiters.splice(idx, 1);
-          reject(new BluetoothDfuFailedError('Timed out waiting for packet-receipt notification'));
-        }, timeoutMs);
-        const wrappedResolve = (n: number) => { clearTimeout(timer); resolve(n); };
-        const wrappedReject = (e: unknown) => { clearTimeout(timer); reject(e); };
-        prnWaiters.push({ resolve: wrappedResolve, reject: wrappedReject });
+    awaitPrnBytes: (bytes, timeoutMs) =>
+      new Promise<boolean>((resolve, reject) => {
+        if (ctx.prnBytes >= bytes) { ctx.earlyPrns += 1; resolve(true); return; }
+        const timer = setTimeout(() => { remove(prnWaiters, waiter); resolve(false); }, timeoutMs);
+        const waiter: PrnWaiter = {
+          bytes,
+          resolve: (ok) => { clearTimeout(timer); resolve(ok); },
+          reject: (e) => { clearTimeout(timer); reject(e); },
+        };
+        prnWaiters.push(waiter);
       }),
-    // Reject the in-flight control-point response (if any) AND every queued PRN
-    // waiter. awaitPrn does not register into ctx.rejectPending, so without this
-    // a GATT disconnect mid-stream stalls the firmware loop until the 20s PRN
-    // timeout. Invoked from onDisconnect.
     rejectAllPending: (e: unknown) => {
-      ctx.rejectPending?.(e);
-      const waiters = prnWaiters.splice(0, prnWaiters.length);
-      for (const w of waiters) w.reject(e);
+      for (const w of responseWaiters.splice(0, responseWaiters.length)) w.reject(e);
+      for (const w of prnWaiters.splice(0, prnWaiters.length)) w.reject(e);
     },
     dispose: () => {
       control.removeEventListener('characteristicvaluechanged', onNotify);
@@ -401,19 +427,24 @@ async function openLegacyDfuChannel(
       // [0x10, requestOpcode, status, ...]
       const reqOpcode = u8[1];
       const status = u8[2];
-      const w = responseWaiters.shift();
-      if (!w) return;
-      if (w.opcode !== reqOpcode) {
-        w.reject(new BluetoothDfuFailedError(`Unexpected response opcode 0x${reqOpcode.toString(16)} (wanted 0x${w.opcode.toString(16)})`));
-      } else if (status !== RESP_SUCCESS) {
+      const w = responseWaiters.find((x) => x.opcode === reqOpcode);
+      if (!w) {
+        trace(`unsolicited response to opcode 0x${reqOpcode.toString(16)} (status 0x${status.toString(16)})`);
+        return;
+      }
+      remove(responseWaiters, w);
+      if (status !== RESP_SUCCESS) {
         w.reject(new BluetoothDfuFailedError(`DFU request 0x${reqOpcode.toString(16)} failed with status 0x${status.toString(16)}`));
       } else {
         w.resolve(u8);
       }
-    } else if (u8[0] === Op.PacketReceiptNotif) {
-      const received = u8.length >= 5 ? new DataView(u8.buffer).getUint32(1, true) : 0;
-      const w = prnWaiters.shift();
-      if (w) w.resolve(received);
+    } else if (u8[0] === Op.PacketReceiptNotif && u8.length >= 5) {
+      const received = new DataView(u8.buffer).getUint32(1, true);
+      ctx.prnBytes = Math.max(ctx.prnBytes, received);
+      for (const w of prnWaiters.filter((x) => x.bytes <= ctx.prnBytes)) {
+        remove(prnWaiters, w);
+        w.resolve(true);
+      }
     }
   }
 
@@ -423,37 +454,120 @@ async function openLegacyDfuChannel(
   return ctx;
 }
 
+/** PACKET_RECEIPT_NOTIFICATION_REQUEST(PRN_INTERVAL). Also restarts the
+ * bootloader's packet counter for the next notification. */
+async function requestPrn(ctx: LegacyDfuContext, trace: (m: string) => void): Promise<void> {
+  const prn = new Uint8Array(3);
+  prn[0] = Op.PacketReceiptNotifReq;
+  new DataView(prn.buffer).setUint16(1, PRN_INTERVAL, true);
+  await writeControl(ctx, Array.from(prn), trace);
+}
+
+/** REPORT_RECEIVED_IMAGE_SIZE: the bootloader's own count of firmware bytes. */
+async function queryReceivedBytes(ctx: LegacyDfuContext, trace: (m: string) => void): Promise<number> {
+  const resp = ctx.awaitResponse(Op.ReportReceivedImageSize, legacyDfuTiming.stallMs);
+  resp.catch(() => { /* awaited below */ });
+  await writeControl(ctx, [Op.ReportReceivedImageSize], trace);
+  const u8 = await resp; // [0x10, 0x07, 0x01, u32 LE]
+  if (u8.length < 7) throw new BluetoothDfuFailedError(`Short received-size report: ${hexFmt(u8)}`);
+  return new DataView(u8.buffer, u8.byteOffset).getUint32(3, true);
+}
+
 // ---- Firmware streaming ----------------------------------------------------
 
+/**
+ * Stream the application in batches of PRN_INTERVAL packets, each batch
+ * released by the bootloader's packet-receipt notification, then wait for the
+ * RECEIVE_FIRMWARE response.
+ *
+ * A stalled stream is re-synchronised instead of failed. Measured on a mini 2
+ * in Chrome on Windows: after 45–85 % the PRN stopped while the link stayed
+ * up. The write-without-response promises had all resolved, so either a
+ * notification or packets of the last batch never arrived; the bootloader
+ * then waits for packets that are not coming and we wait for a PRN that is
+ * not coming. On a stall we ask the bootloader how many bytes it has
+ * (REPORT_RECEIVED_IMAGE_SIZE), go back to that offset, restart its PRN
+ * counter and carry on. Should a packet in the middle of a batch have been
+ * lost, the image is wrong and VALIDATE fails on its CRC, so a resync can
+ * never produce a bad program that runs.
+ */
 async function streamFirmware(
   ctx: LegacyDfuContext,
   appBin: Uint8Array,
+  firmwareResp: Promise<Uint8Array>,
   onProgress: (sent: number, total: number) => void,
   trace: (m: string) => void,
   signal: AbortSignal | undefined,
 ): Promise<void> {
   const total = appBin.length;
   let sent = 0;
-  let sincePrn = 0;
-  while (sent < total) {
+  let done = false;
+  let failure: unknown = null;
+  firmwareResp.then(() => { done = true; }, (e) => { failure = e; });
+  const check = () => {
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    if (failure) throw failure;
     if (ctx.disconnected) throw new BluetoothDfuFailedError('GATT disconnected mid-DFU');
-    const end = Math.min(sent + PACKET_SIZE, total);
-    await writePacket(ctx, appBin.subarray(sent, end));
-    sent = end;
-    sincePrn += 1;
-    onProgress(sent, total);
-    // After PRN_INTERVAL packets (and at the very end) wait for the
-    // bootloader's receipt notification before flooding it with more.
-    if (sincePrn >= PRN_INTERVAL && sent < total) {
-      const received = await ctx.awaitPrn();
-      sincePrn = 0;
-      if (received !== sent) {
-        trace(`PRN mismatch: bootloader has ${received}, we sent ${sent}`);
-      }
+  };
+  const waitDone = (ms: number) => Promise.race([
+    firmwareResp.then(() => true, () => true),
+    delay(ms).then(() => done),
+  ]);
+
+  while (true) {
+    // One batch: up to PRN_INTERVAL packets.
+    let batch = 0;
+    while (sent < total && batch < PRN_INTERVAL) {
+      check();
+      const end = Math.min(sent + PACKET_SIZE, total);
+      await writePacket(ctx, appBin.subarray(sent, end));
+      sent = end;
+      batch += 1;
+      onProgress(sent, total);
     }
+
+    // Wait for the bootloader to confirm it: a PRN for a full batch, the
+    // RECEIVE_FIRMWARE response after the last packet.
+    const confirmed = sent < total
+      ? await Promise.race([ctx.awaitPrnBytes(sent, legacyDfuTiming.stallMs), firmwareResp.then(() => false, () => false)])
+      : await waitDone(legacyDfuTiming.stallMs);
+    check();
+    if (sent >= total && done) break;
+    if (confirmed) continue;
+
+    // Stalled: ask the bootloader where it is.
+    if (ctx.resyncs >= MAX_RESYNCS) {
+      throw new BluetoothDfuFailedError(`Transfer stalled ${ctx.resyncs + 1} times at ${sent}/${total} bytes`);
+    }
+    ctx.resyncs += 1;
+    let have: number;
+    try {
+      have = await queryReceivedBytes(ctx, trace);
+    } catch (e) {
+      check();
+      throw new BluetoothDfuFailedError(
+        `Timed out waiting for packet-receipt notification at ${sent}/${total} bytes; bootloader did not report its byte count (${(e as Error).message})`,
+      );
+    }
+    check();
+    trace(`stall #${ctx.resyncs}: sent ${sent}, bootloader has ${have}, last PRN ${ctx.prnBytes}`);
+    if (have > sent || (have % PACKET_SIZE !== 0 && have !== total)) {
+      throw new BluetoothDfuFailedError(`Bootloader reports ${have} bytes after ${sent} sent — stream out of step`);
+    }
+    if (have === total) {
+      // Everything is in; only the final response is missing. Give the last
+      // flash writes a moment more, then ask again.
+      sent = total;
+      continue;
+    }
+    sent = have;
+    ctx.prnBytes = Math.min(ctx.prnBytes, have);
+    onProgress(sent, total);
+    // Restart the bootloader's PRN counter so its next notification comes
+    // after the next full batch from this offset.
+    await requestPrn(ctx, trace);
   }
-  trace(`streamed ${sent} bytes`);
+  trace(`streamed ${total} bytes (${ctx.earlyPrns} early PRN(s), ${ctx.resyncs} resync(s))`);
 }
 
 // ---- Characteristic write helpers ------------------------------------------

@@ -303,6 +303,18 @@ See the next section for why.
    then the USB prompt. PR #31 improves the log line, not what the user sees.
 4. Fixed by PR #31, confirmed here: the ML data program put on over USB has no layout table, and
    `calliope-main` then misses the full flash. With PR #31 the full flash ran through.
+5. **The mini 1/2 full flash (legacy DFU) stalled at a random point.** Chrome on Windows sometimes
+   delivers the bootloader's packet-receipt notification *before* it resolves the write of the batch's last
+   packet (measured: about once per 75 KB transfer). The widget handed a notification only to a waiter
+   already registered, so that one was dropped; the widget then waited 20 s for a notification that had
+   come already, the bootloader for the next batch, the link stayed up: "Timed out waiting for
+   packet-receipt notification" at 45 % and 81 % (2026-12-17). Besides, the RECEIVE_FIRMWARE response
+   carried a 20 s timer from before the stream, so every transfer over 20 s would have failed at the end.
+   The widget now keeps the highest byte count the bootloader reported, and on a 4 s stall asks it for its
+   count (REPORT_RECEIVED_IMAGE_SIZE, opcode 7) and resends from there; a packet lost mid-batch still fails
+   VALIDATE (CRC). With it 11 of 11 transfers on a mini 2 finished (75 KB and 119 KB). The drop about 5 s
+   after START_DFU on the shipped Calliope bootloader (2 of 5 attempts) is the bootloader's flash timeout
+   during the erase, not this.
 
 ## Focus: MakeCode 9 only
 
