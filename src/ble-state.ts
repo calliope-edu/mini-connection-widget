@@ -43,6 +43,10 @@ export const SERVICE_UUIDS = {
   // The shipping Android/iOS apps fingerprint the chip class on this exact
   // presence test. See `boardVersionFromServices`.
   legacyDfuControl: 'e95d93b0-251d-470a-a062-fa1922dfa9a8',
+  // Legacy Nordic DFU service of the Calliope mini 1/2 bootloader, re-based
+  // from the blocklisted 00001530 to the micro:bit base (see
+  // ble-legacy-dfu-web.ts). Only the bootloader exposes it.
+  legacyDfu: 'e95d1530-251d-470a-a062-fa1922dfa9a8',
 } as const;
 
 /**
@@ -52,6 +56,7 @@ export const SERVICE_UUIDS = {
  * `BoardVersion` semantics:
  *
  *   - legacy DFU-Control `e95d93b0` present → 'V1' (V1-class: Mini 1 **and** 2, nRF51/DAL)
+ *   - else legacy DFU `e95d1530` present    → 'V1' (Mini 1/2 in its bootloader)
  *   - else Nordic Secure DFU `fe59` present → 'V2' (V2-class: Mini 3, nRF52/CODAL = micro:bit v2)
  *   - else partial-flash present, no DFU    → 'V2' (Mini 3 in application mode)
  *   - else                                  → undefined (UNIDENTIFIED — do not guess)
@@ -63,6 +68,7 @@ export const SERVICE_UUIDS = {
 export function boardVersionFromServices(services: string[]): 'V1' | 'V2' | undefined {
   const has = (u: string): boolean => services.some((s) => s.toLowerCase() === u.toLowerCase());
   if (has(SERVICE_UUIDS.legacyDfuControl)) return 'V1';
+  if (has(SERVICE_UUIDS.legacyDfu)) return 'V1';
   if (has(SERVICE_UUIDS.nordicDfu)) return 'V2';
   if (has(SERVICE_UUIDS.partialFlash)) return 'V2';
   return undefined;
@@ -83,6 +89,7 @@ export function classifyBleSession(args: {
   const hasPartialFlash = has(SERVICE_UUIDS.partialFlash);
   const hasDfu = has(SERVICE_UUIDS.nordicDfu);
   const hasUart = has(SERVICE_UUIDS.uart);
+  const hasLegacyBootloader = has(SERVICE_UUIDS.legacyDfu) && !has(SERVICE_UUIDS.legacyDfuControl);
   const isDfuTarg = /DfuTarg/i.test(args.deviceName ?? '');
 
   // Bootloader: advertised name flipped to "DfuTarg" AND the application's
@@ -94,6 +101,17 @@ export function classifyBleSession(args: {
       services: uuids,
       deviceName: args.deviceName,
       reason: 'name=DfuTarg, partial-flash/UART absent',
+    };
+  }
+  // Mini 1/2 bootloader: its legacy DFU service is up and no program is. The
+  // name is no help here: after a drop in the middle of a DFU the browser
+  // still holds the program's name for the device.
+  if (hasLegacyBootloader && !hasPartialFlash && !hasUart) {
+    return {
+      kind: 'dfu-bootloader',
+      services: uuids,
+      deviceName: args.deviceName,
+      reason: 'mini 1/2 bootloader (legacy DFU e95d1530), no program services',
     };
   }
   // Stricter bootloader fingerprint when name isn't visible (some Chrome
@@ -176,6 +194,8 @@ export async function classifyBleSessionFromDevice(
     // 1/2 app exposes this; getPrimaryServices() can omit it if the per-origin
     // permission predates its addition to optionalServices.
     SERVICE_UUIDS.legacyDfuControl,
+    // The mini 1/2 bootloader's DFU service (dfu-bootloader verdict).
+    SERVICE_UUIDS.legacyDfu,
   ];
   await Promise.all(probeUuids.map(async (uuid) => {
     if (seen.has(uuid)) return;

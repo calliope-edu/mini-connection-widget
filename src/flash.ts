@@ -7,6 +7,7 @@ import { isBleFlashEnabled } from './ble-flash-policy';
 import { connectCalliope } from './connect';
 import {
   flashCalliopeViaBle,
+  endAdoptedBleBootloaderSession,
   flashCalliopeViaBleDfu,
   getBleConn,
   reconnectBleIfPermitted,
@@ -18,7 +19,7 @@ import {
   BluetoothPartialFlashServiceMissingError,
   BluetoothPartialFlashStaleLayoutError,
 } from './ble-flash-web';
-import { BluetoothDfuServiceMissingError } from './ble-dfu-web';
+import { dfuFamilyOf, isResumableDfuError, type BleDfuFamily } from './ble-dfu-route';
 import { detectHexRamClass, inspectHex, type HexFlavor } from './hex-inspect';
 import { awaitMini12VersionAnswer } from './mini12-version-ask';
 import { downloadHexFile } from './helpers';
@@ -325,29 +326,8 @@ async function flashDispatch(
 }
 
 /**
- * A BLE-DFU failure that happened *after* the device entered the bootloader
- * (i.e. it's parked in DfuTarg, "+" on the LED matrix) is resumable: the
- * Nordic bootloader keeps the in-progress object and a fresh Select/Create
- * resets its offset/CRC, so we can reconnect and resume on the same device
- * handle. We recognise these by the messages `ble-dfu-web` throws once it's
- * past `entering-bootloader` — a mid-stream GATT drop or a reconnect that
- * exhausted its backoff. A `BluetoothDfuServiceMissingError`, by contrast,
- * means the device never exposed a DFU service at all (never entered the
- * bootloader) — NOT resumable, let it escape so the dispatcher can fall back
- * to USB.
- */
-function isResumableDfuError(err: unknown): boolean {
-  if (err instanceof BluetoothDfuServiceMissingError) return false;
-  const msg = (err as Error)?.message ?? '';
-  return (
-    /GATT disconnected mid-DFU/i.test(msg) ||
-    /reconnect.*bootloader/i.test(msg) ||
-    /bootloader.*reconnect/i.test(msg)
-  );
-}
-
-/**
- * Flash via Nordic Secure DFU with a bounded resume-on-disconnect retry.
+ * Full flash over Bluetooth (Nordic Secure DFU on a mini 3, legacy DFU on a
+ * mini 1/2) with a bounded resume-on-disconnect retry.
  *
  * The bare `flashCalliopeViaBleDfu` throws on any failure, and the dispatcher's
  * BLE-connected catch treats *every* throw as "BLE exhausted → open the USB
@@ -357,8 +337,8 @@ function isResumableDfuError(err: unknown): boolean {
  * "device enters DFU, first bytes transfer, then the USB modal appears").
  *
  * Here we keep the failure inside the BLE-DFU world: on a *resumable* error
- * (device still in the bootloader) we reconnect and resume via
- * `sessionKind: 'bootloader'`, up to `DFU_RESUME_ATTEMPTS` times, before the
+ * (device still in the bootloader) we reconnect and resume in the bootloader of
+ * the same DFU family, up to `DFU_RESUME_ATTEMPTS` times, before the
  * error is allowed to escape to the dispatcher's USB fallback. The USB modal
  * becomes a genuine last resort, not the first reaction to a dropped link.
  */
@@ -367,23 +347,28 @@ const DFU_RESUME_ATTEMPTS = 2;
 async function flashViaBleDfuWithResume(hex: string, name: string): Promise<void> {
   // First attempt: let the DFU path auto-detect whether the device is in the
   // app (buttonless-enter) or already in the bootloader.
+  let family: BleDfuFamily | undefined;
   try {
     await flashCalliopeViaBleDfu(hex, name);
     return;
   } catch (err) {
     if (!isResumableDfuError(err)) throw err;
+    // The family that was flashing: a mini 1/2 resumes in its legacy
+    // bootloader, a mini 3 in Secure DFU. Untagged (should not happen), the
+    // resume probes the services like a first attempt.
+    family = dfuFamilyOf(err);
     appendLog({
       direction: 'info',
       text: `BLE-DFU interrupted (${(err as Error)?.message ?? err}) — device is in DFU mode, attempting to resume.`,
     });
   }
 
-  // Retry: the device is parked in the bootloader. Skip the buttonless-enter
-  // dance and resume the stream on the (reconnected) bootloader link.
+  // Retry: the device is parked in the bootloader. Skip the reboot into it and
+  // resume the stream on the (reconnected) bootloader link.
   for (let attempt = 1; attempt <= DFU_RESUME_ATTEMPTS; attempt++) {
     markExpectedReboot(45_000);
     try {
-      await flashCalliopeViaBleDfu(hex, name, 'bootloader');
+      await flashCalliopeViaBleDfu(hex, name, family);
       appendLog({ direction: 'info', text: `BLE-DFU resume succeeded (attempt ${attempt}).` });
       return;
     } catch (err) {
@@ -426,7 +411,14 @@ async function flashOverBle(
       text: 'Calliope ist im DFU-Bootloader — direkter BLE-DFU-Flash.',
     });
     markExpectedReboot(45_000);
-    await flashViaBleDfuWithResume(hex, name);
+    try {
+      await flashViaBleDfuWithResume(hex, name);
+    } finally {
+      // Picked as "DfuTarg", the session was the widget's own; the mini now
+      // restarts (into the new program, or after a failure eventually into the
+      // old one), and the usual reconnect takes over.
+      endAdoptedBleBootloaderSession();
+    }
     return;
   }
 

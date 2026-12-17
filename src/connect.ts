@@ -1,6 +1,7 @@
 import { getState, updateState, SUPPORT, type CalliopeTransport } from './state';
 import { appendLog } from './log';
 import {
+  adoptBleBootloaderSession,
   forgetAllBleDevices,
   getBleConnection,
   disconnectBle,
@@ -123,6 +124,11 @@ export async function connectCalliope(
             updateState((s) => ({ ...s, bleStatus: 'disconnected', bleError: undefined, connectTargetName: undefined }));
             return;
           }
+          // The saved mini may be sitting in its bootloader (see below).
+          if (await adoptBleBootloaderSession()) {
+            updateState((s) => ({ ...s, connectTargetName: undefined }));
+            return;
+          }
           // Timed out or failed → the saved device isn't answering. Forget it so
           // the picker below lists all minis. clearDevice() also drops any late
           // resolve of the timed-out c.connect() against the now-forgotten
@@ -159,6 +165,13 @@ export async function connectCalliope(
           }
           // User hit "Abbrechen / give up" mid-retry → stop quietly.
           if (getState().userDisconnectedBle) return;
+          // A mini in its bootloader ("DfuTarg") can be picked but not
+          // connected by the library. Hold it for a full flash instead of
+          // retrying and then sending the user to USB.
+          if (i === 0 && await adoptBleBootloaderSession()) {
+            updateState((s) => ({ ...s, connectTargetName: undefined }));
+            return;
+          }
           lastErr = err;
           appendLog({
             direction: 'info',
