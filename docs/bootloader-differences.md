@@ -102,7 +102,9 @@ read the bootloader from the service list and logged Windows' connection paramet
 
 **Fix (in the widget):** `ble-legacy-dfu-web.ts` waits until the link to the bootloader has been up
 2.5 s before it sends START (`SETTLE_MS`). That costs about 1.5 s per transfer and works with every
-bootloader already on minis. A bootloader-side fix (for example starting the erase only once the
+bootloader already on minis. Not yet repeated in Chrome with the widget itself (the test minis were
+unplugged before those runs); Chrome uses the same Windows Bluetooth stack, and the widget sent START
+0.6–1 s after connecting, inside the same window. A bootloader-side fix (for example starting the erase only once the
 connection has settled) would need a new bootloader in every editor and would not help minis that
 keep the micro:bit bootloader.
 
