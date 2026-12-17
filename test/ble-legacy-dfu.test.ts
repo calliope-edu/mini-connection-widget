@@ -11,6 +11,7 @@ import { flashOverLegacyDfuWeb, legacyDfuTiming } from '../src/ble-legacy-dfu-we
 // and VALIDATE checking the CRC-16 from the init packet against what it got.
 
 legacyDfuTiming.stallMs = 40;
+legacyDfuTiming.settleMs = 0;
 
 const APP_SIZE = 4000; // 200 packets of 20 bytes, 25 PRN batches
 
@@ -80,11 +81,11 @@ function fakeBootloader(faults: Faults = {}) {
   let packetNo = 0;
   let prnNo = 0;
   const received: number[] = [];
-  const log = { activated: false, sizeQueries: 0 };
+  const log = { activated: false, sizeQueries: 0, startAt: 0 };
 
   const control: FakeChar = new FakeChar((u8) => {
     switch (u8[0]) {
-      case 0x01: mode = 'sizes'; break;
+      case 0x01: mode = 'sizes'; log.startAt = Date.now(); break;
       case 0x02:
         if (u8[1] === 0x00) mode = 'init';
         else control.notify([0x10, 0x02, 0x01]);
@@ -206,4 +207,21 @@ test('legacy DFU: a stream that never gets through again gives up after a bounde
     (e: unknown) => e instanceof BluetoothDfuFailedError && /stalled 13 times/.test(e.message),
   );
   assert.equal(bl.log.activated, false);
+});
+
+test('legacy DFU: START_DFU waits until the link to the bootloader has settled', async () => {
+  // Windows updates the connection parameters about 1 s after connecting; an
+  // erase started before that makes the mini miss the update and drop the link.
+  legacyDfuTiming.settleMs = 700;
+  try {
+    const app = appImage();
+    const bl = fakeBootloader();
+    const connectedBy = Date.now();
+    await flashOverLegacyDfuWeb({ device: bl.device, hex: hexFor(app) });
+    assert.ok(bl.log.startAt - connectedBy >= 690, `START after ${bl.log.startAt - connectedBy} ms`);
+    assert.deepEqual(bl.received(), app);
+    assert.equal(bl.log.activated, true);
+  } finally {
+    legacyDfuTiming.settleMs = 0;
+  }
 });

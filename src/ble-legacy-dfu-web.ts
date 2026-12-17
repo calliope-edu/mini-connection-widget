@@ -96,8 +96,20 @@ const PRN_INTERVAL = 8;
  * seen gaps of up to 2 s that recovered by themselves. */
 const STALL_MS = 4000;
 
+/** How long the link to the bootloader must have been up before START_DFU.
+ * START makes the bootloader erase the program area (about 4.3 s for 119 KB),
+ * and during the erase the mini misses connection events. Windows switches to
+ * the bootloader's preferred connection parameters (30 ms, 4 s supervision
+ * timeout) by itself 0.9–1.4 s after connecting; when that update falls into
+ * the erase, the mini misses it and the link is lost at the update's instant
+ * plus 4 s. Measured 2026-12-17 on a mini 2 with both bootloaders: 12 drops in
+ * 37 STARTs sent at once, none in 17 sent after the update (see
+ * docs/bootloader-differences.md). Waiting this long lets the update finish
+ * before the erase starts. */
+const SETTLE_MS = 2500;
+
 /** Timing knobs; tests shorten them. */
-export const legacyDfuTiming = { stallMs: STALL_MS };
+export const legacyDfuTiming = { stallMs: STALL_MS, settleMs: SETTLE_MS };
 
 /** How often a stalled stream may be re-synchronised with the bootloader's
  * own byte count (REPORT_RECEIVED_IMAGE_SIZE) before the DFU gives up. */
@@ -163,19 +175,20 @@ export async function flashOverLegacyDfuWeb(opts: FlashOverLegacyDfuOptions): Pr
   // reconnectToBootloader keeps a link that is up and only checks that the
   // bootloader's DFU service answers on it.
   const alreadyInBootloader = opts.inBootloader ?? /DfuTarg/i.test(opts.device.name ?? '');
-  let server: BluetoothRemoteGATTServer;
+  let link: BootloaderLink;
   if (alreadyInBootloader) {
     trace('device is already in the bootloader — connecting to it directly');
     phase('reconnecting');
-    server = await reconnectToBootloader(opts.device, trace, opts.signal);
+    link = await reconnectToBootloader(opts.device, trace, opts.signal);
   } else {
     phase('entering-bootloader');
     await enterBootloaderV1(opts.device, trace, opts.signal);
     phase('awaiting-bootloader');
     await delay(2000);
     phase('reconnecting');
-    server = await reconnectToBootloader(opts.device, trace, opts.signal);
+    link = await reconnectToBootloader(opts.device, trace, opts.signal);
   }
+  const server = link.server;
 
   const ctx = await openLegacyDfuChannel(server, trace);
   const onDisconnect = () => {
@@ -189,7 +202,14 @@ export async function flashOverLegacyDfuWeb(opts: FlashOverLegacyDfuOptions): Pr
     // START_DFU(application) — then write the image-size record to the packet
     // characteristic: [sd_size=0, bl_size=0, app_size] as three uint32 LE.
     phase('sending-init');
+    // Let the connection parameter update finish before the erase (SETTLE_MS).
+    const settle = link.connectedAt + legacyDfuTiming.settleMs - Date.now();
+    if (settle > 0) {
+      trace(`waiting ${settle} ms for the connection to settle before START_DFU`);
+      await delay(settle);
+    }
     abortIfNeeded();
+    if (ctx.disconnected) throw new BluetoothDfuFailedError('GATT disconnected before START_DFU');
     const startResp = ctx.awaitResponse(Op.StartDfu);
     await writeControl(ctx, [Op.StartDfu, UPDATE_MODE_APPLICATION], trace);
     const sizes = new Uint8Array(12);
@@ -287,11 +307,17 @@ async function enterBootloaderV1(
 
 // ---- Reconnect to bootloader -----------------------------------------------
 
+interface BootloaderLink {
+  server: BluetoothRemoteGATTServer;
+  /** Date.now() when the GATT connection came up. */
+  connectedAt: number;
+}
+
 async function reconnectToBootloader(
   device: BluetoothDevice,
   trace: (m: string) => void,
   signal: AbortSignal | undefined,
-): Promise<BluetoothRemoteGATTServer> {
+): Promise<BootloaderLink> {
   const delays = [800, 1200, 1800, 2500, 3500, 5000, 7000];
   let lastError: unknown = null;
   // Did the last attempt get a stable link on which the DFU service is absent?
@@ -302,6 +328,7 @@ async function reconnectToBootloader(
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     try {
       const server = await withTimeout(connectGatt(device), 12000, `bootloader reconnect ${i + 1}`);
+      const connectedAt = Date.now();
       await delay(400);
       if (!device.gatt!.connected) throw new BluetoothDfuFailedError('connection dropped right after connect');
       // Probe the DFU service to confirm the bootloader's GATT is actually up.
@@ -312,7 +339,7 @@ async function reconnectToBootloader(
         throw new BluetoothDfuFailedError(`post-connect probe failed: ${(probeErr as Error).message}`);
       }
       trace(`reconnected to bootloader on attempt ${i + 1} (stable)`);
-      return server;
+      return { server, connectedAt };
     } catch (e) {
       lastError = e;
       if (!/post-connect probe failed/.test((e as Error)?.message ?? '')) serviceAbsent = false;
