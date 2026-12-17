@@ -16,28 +16,27 @@
  *
  * USB side: only reconnects to already-authorized devices via
  * `getDevices()`; `requestDevice()` also needs a user gesture and is left
- * to the explicit Connect button.
+ * to the explicit Connect button. One mini at a time (`usbAutoConnectAllowed`):
+ * it stays idle while another mini (a mini 2, say) holds USB. Besides a drop,
+ * a known DAPLink board being plugged in (WebUSB `connect` event) starts it.
  *
  * Backoff: 1s, 2s, 4s, 8s, 15s, 30s, then 30s forever. The cap is
  * intentional — at long idle we want to know within 30s when the device
  * reappears, but we don't want to burn CPU more often than that.
  */
 
-import { calliopeState, getState, updateState, SUPPORT, mini2OnUsb } from './state';
+import { calliopeState, getState, SUPPORT, usbAutoConnectAllowed } from './state';
 import { get } from './store';
 import { appendLog } from './log';
 import { reconnectBleIfPermitted } from './ble';
-import { getUsbConnection } from './usb';
-import { withChooserBlocked } from './chooser-gate';
+import { isDaplinkDevice, reconnectKnownDaplink } from './usb';
 import { armUsbRecovery, calliopeUsbRecovery } from './usb-recovery';
 
 const BACKOFF_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000];
 const STEADY_DELAY_MS = 30_000;
-// While the USB recovery banner is up (we've asked the user to re-plug), poll
-// fast and NEVER give up — so a re-plug reconnects on its own, even before the
-// user clicks "Erneut verbinden". An unplugged device drops out of getDevices()
-// (so the normal loop would stop "no authorized device"); we keep polling until
-// it re-enumerates.
+// While the USB recovery banner is up, retry a failing connect fast. A board
+// that is gone (unplugged, so not in getDevices()) is not polled for: its
+// re-plug fires a WebUSB `connect` event, which starts the daemon again.
 const RECOVERY_POLL_MS = 1_500;
 
 /** True while the USB recovery flow is active (banner asking to re-plug etc.). */
@@ -54,10 +53,12 @@ interface DaemonState {
   timer: ReturnType<typeof setTimeout> | null;
   /** Generation counter — incremented on every start so stale callbacks no-op. */
   generation: number;
+  /** True while an attempt is running (between its timer firing and its outcome). */
+  busy: boolean;
 }
 
-const ble: DaemonState = { running: false, attempt: 0, timer: null, generation: 0 };
-const usb: DaemonState = { running: false, attempt: 0, timer: null, generation: 0 };
+const ble: DaemonState = { running: false, attempt: 0, timer: null, generation: 0, busy: false };
+const usb: DaemonState = { running: false, attempt: 0, timer: null, generation: 0, busy: false };
 
 let visibilityHidden =
   typeof document !== 'undefined' ? document.visibilityState === 'hidden' : false;
@@ -98,11 +99,10 @@ function shouldRunBle(): boolean {
 function shouldRunUsb(): boolean {
   if (!SUPPORT.usb) return false;
   const s = getState();
-  if (s.usbStatus === 'connected' || s.usbStatus === 'connecting') return false;
-  // A mini 2 is on USB (J-Link flash link or CDC serial): there is no DAPLink
-  // board to re-grab, so don't poll getDevices() every 1.5 s behind its back.
-  if (mini2OnUsb(s)) return false;
-  if (s.userDisconnectedUsb) return false;
+  // A mini is on USB already (this DAPLink board, or a mini 2 over J-Link /
+  // CDC serial), or the user disconnected USB: nothing to re-grab, and a
+  // second board must not take over the one in use.
+  if (!usbAutoConnectAllowed(s)) return false;
   if (s.flashTransport === 'ble') return false;
   return true;
 }
@@ -120,21 +120,7 @@ async function tryReconnectBle(): Promise<boolean> {
 }
 
 async function tryReconnectUsb(): Promise<boolean> {
-  if (typeof navigator === 'undefined' || !('usb' in navigator)) return false;
-  const devices = await (navigator as unknown as {
-    usb: { getDevices(): Promise<{ vendorId: number; productId: number }[]> };
-  }).usb.getDevices();
-  const authorized = devices.find(
-    (d) => d.vendorId === 0x0d28 && d.productId === 0x0204,
-  );
-  if (!authorized) return false;
-  const c = await getUsbConnection();
-  // Block the chooser for this silent reconnect. The USB connect normally
-  // reuses the retained usbDevice (no chooser), but if it ever fell through to
-  // chooseDevice()→navigator.usb.requestDevice, a background timer must not pop
-  // the OS picker; the guard throws instead (see chooser-gate.ts).
-  await withChooserBlocked(() => c.connect());
-  return true;
+  return reconnectKnownDaplink();
 }
 
 function scheduleNext(
@@ -163,6 +149,7 @@ function scheduleNext(
       direction: 'info',
       text: `${transport} reconnect attempt #${d.attempt + 1} (after ${delay}ms)`,
     });
+    d.busy = true;
     try {
       const ok = await attempt();
       if (d.generation !== myGen) return;
@@ -170,17 +157,12 @@ function scheduleNext(
         stopDaemon(d, 'connected', transport);
         return;
       }
-      // No authorized device right now. While the USB recovery banner is up
-      // (asking the user to re-plug), DON'T stop — keep polling so the device
-      // reconnects automatically the moment it re-enumerates, even before the
-      // user clicks "Erneut verbinden". Otherwise stop (permission gone — only a
-      // user-gesture requestDevice recovers; a fresh page load with no device
-      // stays silent and the no-connection choice handles it).
-      if (transport === 'USB' && usbRecoveryActive()) {
-        d.attempt = 0; // keep the fast poll cadence
-        scheduleNext(d, transport, shouldRun, attempt);
-        return;
-      }
+      // No authorized device on the bus right now (or, over USB, another mini
+      // took the link meanwhile). Stop: a re-plug of a known DAPLink board
+      // fires a WebUSB `connect` event that starts the daemon again (see
+      // installReconnectDaemon), so there is nothing to poll for, also while
+      // the recovery banner asks to re-plug. A board whose permission is gone
+      // needs the user's "Verbinden" (requestDevice) anyway.
       stopDaemon(d, 'no authorized device', transport);
       return;
     } catch (err) {
@@ -191,6 +173,8 @@ function scheduleNext(
       if (d.generation !== myGen) return;
       d.attempt += 1;
       scheduleNext(d, transport, shouldRun, attempt);
+    } finally {
+      if (d.generation === myGen) d.busy = false;
     }
   }, delay);
 }
@@ -206,6 +190,7 @@ function startDaemon(
   d.running = true;
   d.attempt = 0;
   d.generation += 1;
+  d.busy = false;
   appendLog({ direction: 'info', text: `${transport} reconnect daemon armed` });
   scheduleNext(d, transport, shouldRun, attempt);
 }
@@ -215,6 +200,21 @@ function startBleIfNeeded(): void {
 }
 function startUsbIfNeeded(): void {
   startDaemon(usb, 'USB', shouldRunUsb, tryReconnectUsb);
+}
+
+/**
+ * A known DAPLink board was plugged in: try it soon. Starts the daemon, or —
+ * while it waits out a long backoff step — pulls its next attempt forward to
+ * the first step. An attempt already running is left to finish.
+ */
+function kickUsb(): void {
+  if (!usb.running) {
+    startUsbIfNeeded();
+    return;
+  }
+  if (usb.busy) return;
+  usb.attempt = 0;
+  scheduleNext(usb, 'USB', shouldRunUsb, tryReconnectUsb);
 }
 
 // ---- Visibility handling ---------------------------------------------------
@@ -295,6 +295,25 @@ export function installReconnectDaemon(): void {
     if (r !== 'none' && prevRecovery === 'none') startUsbIfNeeded();
     prevRecovery = r;
   });
+
+  // A known DAPLink board (mini 1/3) plugged in reconnects on its own, but only
+  // while no mini holds USB. WebUSB fires `connect` only for devices this
+  // origin may use. The mini 2 counterpart is usb.ts initJlinkUsbWatch.
+  if (SUPPORT.usb && typeof navigator !== 'undefined' && 'usb' in navigator) {
+    try {
+      (navigator as unknown as { usb: EventTarget }).usb.addEventListener('connect', (ev) => {
+        if (!isDaplinkDevice((ev as Event & { device?: unknown }).device)) return;
+        const s = getState();
+        if (s.userDisconnectedUsb) return;
+        if (!usbAutoConnectAllowed(s)) {
+          appendLog({ direction: 'info', text: 'Calliope mini 1/3 (DAPLink) on USB, but another mini is connected — not taking over.' });
+          return;
+        }
+        appendLog({ direction: 'info', text: 'Calliope mini 1/3 (DAPLink) plugged in — reconnecting.' });
+        kickUsb();
+      });
+    } catch { /* ignore */ }
+  }
 }
 
 /**
