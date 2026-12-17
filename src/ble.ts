@@ -30,7 +30,6 @@ import {
   BluetoothDfuFailedError,
   BluetoothDfuServiceMissingError,
   type BluetoothDfuPhase,
-  type BluetoothDfuSessionKind,
 } from './ble-dfu-web';
 import { flashOverLegacyDfuWeb } from './ble-legacy-dfu-web';
 import { extractFriendlyName, friendlyNameFromDeviceId } from './friendly-name';
@@ -41,7 +40,14 @@ import {
   isExpectedRebootWindow,
   type ConnectionError,
 } from './connection-errors';
-import { classifyBleSessionFromDevice, boardVersionFromServices } from './ble-state';
+import { classifyBleSessionFromDevice, boardVersionFromServices, type BleSessionClassification } from './ble-state';
+import {
+  chooseBleDfuRoute,
+  DFU_ROUTE_SERVICES,
+  tagDfuFamily,
+  type BleDfuFamily,
+} from './ble-dfu-route';
+import { augmentRequestDeviceOptions } from './ble-request-options';
 import type { CalliopeVersion } from './helpers';
 import { isChooserBlocked, chooserBlockedError, withChooserBlocked } from './chooser-gate';
 
@@ -129,58 +135,39 @@ function getBleDeviceName(c: MicrobitBluetoothConnection): string | undefined {
 const trackedDevices = new Map<string, BluetoothDevice>();
 
 /**
- * Extra GATT services we declare on every requestDevice call so the
- * browser exposes them after pairing.
- *
- * Web Bluetooth hides services not listed in `optionalServices`/`filters`
- * at request time — even if the device advertises them. Upstream
- * `@microbit/microbit-connection` lists the standard micro:bit profile;
- * we add the Calliope-specific Blocks service so the blocks runtime is
- * visible to:
- *   - the campus blocks-editor bridge (see CalliopeRemoteHost)
- *   - the blocks-runtime detector (program-type.ts)
- * without making the embedder re-prompt the user.
- *
- * Keep this list narrow — every entry shows up in the OS-level pairing
- * prompt on some platforms.
+ * State patch for the hardware version that a BLE service fingerprint gives
+ * (boardVersionFromServices): legacy DFU ⇒ V1-class DAL, i.e. Mini 1 OR 2;
+ * Nordic Secure DFU or partial-flash ⇒ V2-class Mini 3. Mini 1 and Mini 2 are
+ * indistinguishable over BLE — identical service set, confirmed against the
+ * shipping Android app which lumps them into one class too — so a DAL device
+ * on BLE is reported as 'V2' (the supported Mini 2). Mini 1 is only ever
+ * singled out as unsupported over USB (DAPLink). Leaves the captured version
+ * untouched when the services don't fingerprint (`bv` undefined) — never guess.
  */
-const EXTRA_OPTIONAL_SERVICES: BluetoothServiceUUID[] = [
-  '0b50f3e4-607f-4151-9091-7d008d6ffc5c', // Blocks service (pxt-blocks runtime)
-  0x180a, // Device Information Service — Serial Number → friendly-name derivation
-  0xfe59, // Nordic Semiconductor DFU service (buttonless in app + Secure DFU in bootloader)
-  // Partial-flash + UART are usually declared by upstream `@microbit/microbit-connection`,
-  // but we declare them ourselves too so the post-connect state classifier
-  // (see ble-state.ts) can see them via `getPrimaryServices()` regardless of
-  // which version of upstream is installed. Web Bluetooth hides services
-  // that weren't declared at requestDevice time even if the device advertises
-  // them, so omitting these would make the classifier blind.
-  'e97dd91d-251d-470a-a062-fa1922dfa9a8', // CODAL partial-flashing service
-  '6e400001-b5a3-f393-e0a9-e50e24dcca9e', // Nordic UART service (CODAL UART)
-  // micro:bit DFU Control service (running app) — used to trigger the reboot
-  // into the bootloader on mini v1/v2 (write 0x01 to e95d93b1).
-  'e95d93b0-251d-470a-a062-fa1922dfa9a8',
-  // Calliope mini v1/v2 bootloader legacy-DFU service. NOTE: the stock Nordic
-  // legacy DFU UUID 00001530-1212-efde-1523-785feabcd123 is on the Web
-  // Bluetooth GATT blocklist (Chrome hides/blocks it), which is why web V1 DFU
-  // never worked. The Calliope `v1.0-calliope-webdfu` bootloader re-bases the
-  // DFU service to the (non-blocklisted) micro:bit base e95d1530, which we list
-  // here so getPrimaryService() can reach it after the reboot.
-  'e95d1530-251d-470a-a062-fa1922dfa9a8',
-];
-
-function augmentRequestDeviceOptions(opts: unknown): unknown {
-  if (!opts || typeof opts !== 'object') return opts;
-  const o = opts as { optionalServices?: BluetoothServiceUUID[] } & Record<string, unknown>;
-  const existing = Array.isArray(o.optionalServices) ? o.optionalServices : [];
-  const known = new Set<string>(existing.map((s) => String(s).toLowerCase()));
-  const merged = [...existing];
-  for (const s of EXTRA_OPTIONAL_SERVICES) {
-    if (!known.has(String(s).toLowerCase())) {
-      merged.push(s);
-      known.add(String(s).toLowerCase());
-    }
-  }
-  return { ...o, optionalServices: merged };
+function versionPatchFromServices(
+  bv: 'V1' | 'V2' | undefined,
+  s: ReturnType<typeof getState>,
+): Partial<ReturnType<typeof getState>> {
+  if (!bv) return {};
+  // The BLE DAL verdict ('V2' for any Mini 1/2) is a GUESS — never let it
+  // overwrite an already-settled V1/V2: a USB-side detection (DAPLink
+  // productName, J-Link pick) or the user's answer to the RAM-fit modal
+  // (flash.ts confirmRamFitForBleFlash), both of which clear versionAmbiguous.
+  // E.g. a Mini 1 confirmed over DAPLink — or declared by the user — must not
+  // flip back to ambiguous 'V2' on a BLE (re)connect. The Mini-3 verdict
+  // (bv === 'V2' → V3) is itself definitive and always applies.
+  const alreadySettled =
+    !s.versionAmbiguous && (s.calliopeVersion === 'V1' || s.calliopeVersion === 'V2');
+  if (alreadySettled && bv === 'V1') return { boardVersion: bv };
+  return {
+    boardVersion: bv,
+    // BoardVersion 'V2' = Mini 3 → CalliopeVersion 'V3'; 'V1' =
+    // DAL (Mini 1/2 over BLE) → 'V2' (treated as the supported Mini 2).
+    calliopeVersion: (bv === 'V2' ? 'V3' : 'V2') as CalliopeVersion,
+    // The DAL verdict can't tell Mini 1 and 2 apart — flag the
+    // guess so the UI can render "V1/V2". Mini 3 is definitive.
+    versionAmbiguous: bv !== 'V2',
+  };
 }
 
 let requestDeviceInterceptInstalled = false;
@@ -326,6 +313,9 @@ export async function getBleConnection(): Promise<MicrobitBluetoothConnection> {
       // transient device-side drop doesn't crater state.
       if (getState().flashTransport === 'ble' && mapped !== 'connected') return;
       if (mapped === 'connected') {
+        // The library holds the link now: a bootloader session the widget
+        // held on its own (see adoptBleBootloaderSession) is over.
+        releaseAdoptedBootloader();
         startHeartbeat();
         appendLog({ direction: 'info', text: 'Connected (BLE)' });
         // With open-mode firmware, a successful `gatt.connect()` means we
@@ -390,26 +380,8 @@ export async function getBleConnection(): Promise<MicrobitBluetoothConnection> {
               text: `BLE state: ${result.kind} — ${result.reason}; services=[${summary}]`,
             });
             // Authoritative hardware-version verdict from the service set
-            // (legacy DFU-Control ⇒ V1-class DAL, i.e. Mini 1 OR 2; Nordic
-            // Secure DFU or partial-flash ⇒ V2-class Mini 3). Mini 1 and Mini 2
-            // are indistinguishable over BLE — identical service set, confirmed
-            // against the shipping Android app which lumps them into one class
-            // too — so a DAL device on BLE is reported as 'V2' (the supported
-            // Mini 2). Mini 1 is only ever singled out as unsupported over USB
-            // (DAPLink). Leave the captured version untouched when the services
-            // don't fingerprint (UNIDENTIFIED) — never guess.
+            // (see versionPatchFromServices).
             const bv = boardVersionFromServices(result.services);
-            const versionPatch = bv
-              ? {
-                  boardVersion: bv,
-                  // BoardVersion 'V2' = Mini 3 → CalliopeVersion 'V3'; 'V1' =
-                  // DAL (Mini 1/2 over BLE) → 'V2' (treated as the supported Mini 2).
-                  calliopeVersion: (bv === 'V2' ? 'V3' : 'V2') as CalliopeVersion,
-                  // The DAL verdict can't tell Mini 1 and 2 apart — flag the
-                  // guess so the UI can render "V1/V2". Mini 3 is definitive.
-                  versionAmbiguous: bv !== 'V2',
-                }
-              : {};
             if (bv) {
               appendLog({
                 direction: 'info',
@@ -417,17 +389,7 @@ export async function getBleConnection(): Promise<MicrobitBluetoothConnection> {
               });
             }
             updateState((s) => {
-              // The BLE DAL verdict ('V2' for any Mini 1/2) is a GUESS — never
-              // let it overwrite an already-settled V1/V2: a USB-side detection
-              // (DAPLink productName, J-Link pick) or the user's answer to the
-              // RAM-fit modal (flash.ts confirmRamFitForBleFlash), both of which
-              // clear versionAmbiguous. E.g. a Mini 1 confirmed over DAPLink —
-              // or declared by the user — must not flip back to ambiguous 'V2'
-              // on a BLE (re)connect. The Mini-3 verdict (bv === 'V2' → V3) is
-              // itself definitive and always applies.
-              const alreadySettled =
-                !s.versionAmbiguous && (s.calliopeVersion === 'V1' || s.calliopeVersion === 'V2');
-              const patch = alreadySettled && bv === 'V1' ? { boardVersion: bv } : versionPatch;
+              const patch = versionPatchFromServices(bv, s);
               if (s.flashTransport === 'ble') return { ...s, ...patch, bleSessionKind: result.kind };
               // 'dfu-bootloader' is the one classification that downgrades
               // capabilities: the bootloader doesn't host UART or
@@ -688,12 +650,17 @@ export async function flashCalliopeViaBle(hex: string, name: string): Promise<vo
  * Throws {@link BluetoothDfuFailedError} on protocol failure or
  * {@link BluetoothDfuServiceMissingError} if the device isn't exposing the
  * Nordic DFU service at all. Both are recoverable by the caller; the
- * dispatcher falls back to USB.
+ * dispatcher falls back to USB. Every error thrown once a DFU path was chosen
+ * carries that path's family (`dfuFamilyOf` in ble-dfu-route.ts).
+ *
+ * `resume`: the family of a DFU that dropped half-way. The mini then sits in
+ * that family's bootloader, and the flash goes straight back to it on the same
+ * device handle instead of probing for services (see chooseBleDfuRoute).
  */
 export async function flashCalliopeViaBleDfu(
   hex: string,
   name: string,
-  sessionKind?: BluetoothDfuSessionKind,
+  resume?: BleDfuFamily,
 ): Promise<void> {
   if (!SUPPORT.ble) {
     throw new BluetoothDfuFailedError('Web Bluetooth not supported');
@@ -726,21 +693,38 @@ export async function flashCalliopeViaBleDfu(
   // re-based to the non-blocklisted `e95d1530`) make web V1/V2 DFU work; the
   // post-reboot reconnect is to the same device handle (the bootloader keeps the
   // app's BD_ADDR). Requires a Calliope mini flashed with that bootloader.
-  const LEGACY_MICROBIT_DFU_CONTROL = 'e95d93b0-251d-470a-a062-fa1922dfa9a8';
+  //
+  // A mini 1/2 already in its bootloader (left there by an interrupted
+  // transfer, or picked as "DfuTarg" in the device chooser) exposes the
+  // bootloader's `e95d1530` instead and goes to the same client, without the
+  // reboot. Resuming a legacy DFU does not probe at all: the legacy client
+  // reconnects to the bootloader with its own retries.
   //
   // The partial flash before this may have left the link down. Without one,
   // every probe below answers "no such service", and a mini that could be
   // flashed would be sent to USB.
-  try {
-    await connectGattStable(device);
-  } catch (err) {
-    throw new BluetoothDfuFailedError(`no Bluetooth link for the full flash: ${(err as Error)?.message ?? err}`);
+  if (resume !== 'legacy') {
+    try {
+      await connectGattStable(device);
+    } catch (err) {
+      throw new BluetoothDfuFailedError(`no Bluetooth link for the full flash: ${(err as Error)?.message ?? err}`);
+    }
   }
-  const hasLegacyDfu = await deviceHasService(device, LEGACY_MICROBIT_DFU_CONTROL);
-  if (hasLegacyDfu) {
+  const present: string[] = [];
+  if (!resume) {
+    for (const uuid of DFU_ROUTE_SERVICES) {
+      if (await deviceHasService(device, uuid)) present.push(uuid);
+    }
+  }
+  const route = chooseBleDfuRoute(present, resume);
+  if (route?.family === 'legacy') {
     appendLog({
       direction: 'info',
-      text: 'Detected micro:bit DFU Control service — using mini v1/v2 legacy BLE-DFU (e95d1530)',
+      text: resume
+        ? 'Resuming mini v1/v2 legacy BLE-DFU in the bootloader (e95d1530)'
+        : route.inBootloader
+        ? 'Mini v1/v2 is in its bootloader (e95d1530) — legacy BLE-DFU without the reboot'
+        : 'Detected micro:bit DFU Control service — using mini v1/v2 legacy BLE-DFU (e95d1530)',
     });
     const cleanHexV1 = stripMakeCodeMetadata(hex);
     updateState((s) => ({
@@ -756,6 +740,7 @@ export async function flashCalliopeViaBleDfu(
       await flashOverLegacyDfuWeb({
         device,
         hex: cleanHexV1,
+        inBootloader: route.inBootloader,
         onPhase: (p) => {
           const uiPhase = p === 'flashing' ? 'flashing'
             : p === 'finalising' ? 'finalising'
@@ -791,7 +776,7 @@ export async function flashCalliopeViaBleDfu(
         flashPartial: undefined,
       }));
       appendLog({ direction: 'info', text: `BLE-DFU flash failed: ${(err as Error)?.message ?? err}` });
-      throw err;
+      throw tagDfuFamily(err, 'legacy');
     }
     return;
   }
@@ -804,8 +789,7 @@ export async function flashCalliopeViaBleDfu(
   // on the Nordic Secure DFU service (0xfe59) being present; if it isn't, fail
   // fast with an actionable message so flash.ts can fall back to USB instead of
   // attempting an impossible flash.
-  const hasSecureDfu = await deviceHasService(device, 0xfe59);
-  if (!hasSecureDfu) {
+  if (route?.family !== 'secure') {
     throw new BluetoothDfuFailedError(
       'Kein BLE-DFU-Dienst gefunden. Drücke den Reset-Knopf dreimal schnell ' +
       'und verbinde erneut — oder übertrage per USB.',
@@ -835,7 +819,7 @@ export async function flashCalliopeViaBleDfu(
       // (e.g. a mid-DFU disconnect-retry — the device stays in DfuTarg), pass
       // it through so flashOverNordicDfuWeb skips the buttonless-enter dance
       // and resumes on the existing/reconnected bootloader link.
-      sessionKind,
+      sessionKind: route.inBootloader ? 'bootloader' : undefined,
       onPhase: (p: BluetoothDfuPhase) => {
         // Setup phases (everything before firmware streaming) keep
         // `flashProgress: undefined` so the UI shows an indeterminate
@@ -886,7 +870,7 @@ export async function flashCalliopeViaBleDfu(
     // Don't promote the error into state.bleError here — the caller
     // (flash.ts) decides whether to retry via USB or surface the failure.
     appendLog({ direction: 'info', text: `BLE-DFU flash failed: ${(err as Error)?.message ?? err}` });
-    throw err;
+    throw tagDfuFamily(err, 'secure');
   }
 }
 
@@ -942,7 +926,94 @@ function handleBleFlashError(err: unknown): void {
   appendLog({ direction: 'error', text: `BLE flash failed (${error?.code}): ${(err as Error)?.message ?? err}` });
 }
 
+// ---- A mini in its bootloader, picked in the device chooser ----------------
+//
+// A mini that sits in its bootloader ("DfuTarg") can be picked in the chooser
+// (see BOOTLOADER_FILTERS in ble-request-options.ts), but the library cannot
+// connect to it: its connect reads the model number from the Device
+// Information Service, which a bootloader does not have. The widget then holds
+// the session itself, so the next transfer goes straight to the DFU path
+// (flash.ts, flashOverBle with sessionKind 'dfu-bootloader'). The library
+// keeps the picked device, so once the mini runs a program again its connect
+// works as usual on the same handle.
+
+let adoptedBootloader: { device: BluetoothDevice; onDrop: () => void } | null = null;
+
+function releaseAdoptedBootloader(): boolean {
+  if (!adoptedBootloader) return false;
+  adoptedBootloader.device.removeEventListener('gattserverdisconnected', adoptedBootloader.onDrop);
+  adoptedBootloader = null;
+  return true;
+}
+
+/**
+ * After the library failed to connect: is the device that was picked a mini
+ * in its bootloader? If so, hold it as a connected session of kind
+ * 'dfu-bootloader' and return true; otherwise leave everything as it is.
+ */
+export async function adoptBleBootloaderSession(): Promise<boolean> {
+  if (!bleConn) return false;
+  const device = await getBleDevice(bleConn);
+  if (!device) return false;
+  let result: BleSessionClassification;
+  try {
+    await connectGattStable(device);
+    result = await classifyBleSessionFromDevice(device);
+  } catch {
+    return false;
+  }
+  if (result.kind !== 'dfu-bootloader') return false;
+  const bv = boardVersionFromServices(result.services);
+  appendLog({
+    direction: 'info',
+    text: `BLE: "${device.name ?? device.id}" is a mini in its bootloader (${result.reason}) — holding the link for a full flash`,
+  });
+  releaseAdoptedBootloader();
+  const onDrop = () => {
+    // A transfer drops the link on purpose; flash.ts ends the session after it.
+    if (getState().flashInProgress) return;
+    appendLog({ direction: 'info', text: 'BLE: the bootloader closed the link' });
+    endAdoptedBleBootloaderSession();
+  };
+  device.addEventListener('gattserverdisconnected', onDrop);
+  adoptedBootloader = { device, onDrop };
+  updateState((s) => ({
+    ...s,
+    ...versionPatchFromServices(bv, s),
+    bleStatus: 'connected',
+    bleSessionKind: 'dfu-bootloader',
+    bleDeviceName: device.name ?? s.bleDeviceName,
+    bleHasPermission: true,
+    userDisconnectedBle: false,
+    bleCanFlash: true,
+    bleCanCommunicate: false,
+    bleError: connectionError('ble-dfu-bootloader'),
+    connectedAt: Date.now(),
+  }));
+  return true;
+}
+
+/**
+ * End a bootloader session the widget held (no-op otherwise): after a
+ * transfer from it, or when the bootloader closed the link. The mini then
+ * restarts into a program, and the usual reconnect takes over.
+ */
+export function endAdoptedBleBootloaderSession(): void {
+  if (!releaseAdoptedBootloader()) return;
+  updateState((s) => (s.bleSessionKind === 'dfu-bootloader'
+    ? {
+        ...s,
+        bleStatus: 'disconnected',
+        bleSessionKind: undefined,
+        bleCanFlash: false,
+        bleCanCommunicate: false,
+        bleError: undefined,
+      }
+    : s));
+}
+
 export async function disconnectBle(): Promise<void> {
+  endAdoptedBleBootloaderSession();
   if (!bleConn) return;
   const t = new Promise<void>((res) => setTimeout(res, 2000));
   try { await Promise.race([bleConn.disconnect(), t]); } catch { /* ignore */ }

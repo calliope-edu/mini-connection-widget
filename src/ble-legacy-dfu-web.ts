@@ -100,8 +100,17 @@ export type LegacyDfuPhase =
   | 'finalising';
 
 export interface FlashOverLegacyDfuOptions {
-  /** Already-permitted device, currently running the application (exposes e95d93b0). */
+  /** Already-permitted device: running the application (exposes e95d93b0), or in the bootloader (see inBootloader). */
   device: BluetoothDevice;
+  /**
+   * The device already sits in the bootloader (exposes e95d1530): skip the
+   * reboot into it and (re)connect to the bootloader directly. Set when a
+   * transfer that dropped half-way is resumed, and for a device picked as
+   * "DfuTarg". Left out, a device whose name reads "DfuTarg" counts as in
+   * the bootloader. The name alone is not enough: after a drop the browser
+   * still reports the application's name for the same device.
+   */
+  inBootloader?: boolean;
   /** Raw .hex string (already stripped of MakeCode metadata). */
   hex: string;
   /** 0..1 over firmware bytes streamed. Only called during the 'flashing' phase. */
@@ -136,15 +145,15 @@ export async function flashOverLegacyDfuWeb(opts: FlashOverLegacyDfuOptions): Pr
   trace(`app bin extracted: ${appBin.length} bytes`);
 
   // If the device is already in the bootloader (a previous DFU was interrupted),
-  // it advertises as "DfuTarg" and there's no app to host the reboot trigger.
-  const alreadyInBootloader = /DfuTarg/i.test(opts.device.name ?? '');
+  // there's no app to host the reboot trigger: (re)connect to the bootloader.
+  // reconnectToBootloader keeps a link that is up and only checks that the
+  // bootloader's DFU service answers on it.
+  const alreadyInBootloader = opts.inBootloader ?? /DfuTarg/i.test(opts.device.name ?? '');
   let server: BluetoothRemoteGATTServer;
   if (alreadyInBootloader) {
-    trace('device is already DfuTarg — reusing the bootloader connection');
+    trace('device is already in the bootloader — connecting to it directly');
     phase('reconnecting');
-    server = opts.device.gatt?.connected
-      ? opts.device.gatt
-      : await reconnectToBootloader(opts.device, trace, opts.signal);
+    server = await reconnectToBootloader(opts.device, trace, opts.signal);
   } else {
     phase('entering-bootloader');
     await enterBootloaderV1(opts.device, trace, opts.signal);
@@ -194,7 +203,13 @@ export async function flashOverLegacyDfuWeb(opts: FlashOverLegacyDfuOptions): Pr
     // RECEIVE_FIRMWARE_IMAGE, then stream the app bytes.
     phase('flashing');
     abortIfNeeded();
-    const firmwareResp = ctx.awaitResponse(Op.ReceiveFirmwareImage);
+    // The bootloader answers RECEIVE_FIRMWARE_IMAGE only once the whole image
+    // is in, so the wait has to cover the stream: about 1 KB/s over the mini
+    // 1/2's 20-byte packets (measured on a mini 2, 2026-12-17), allowed down to
+    // half that. A plain 20 s rejected every program over ~20 KB at the end.
+    const firmwareResp = ctx.awaitResponse(Op.ReceiveFirmwareImage, 20_000 + appBin.length * 2);
+    // Rejected early by a drop, it is awaited only after the stream has thrown.
+    firmwareResp.catch(() => { /* awaited below */ });
     await writeControl(ctx, [Op.ReceiveFirmwareImage], trace);
     await streamFirmware(ctx, appBin, (sent, total) => opts.onProgress?.(sent / total), trace, opts.signal);
     await firmwareResp;
@@ -264,6 +279,10 @@ async function reconnectToBootloader(
 ): Promise<BluetoothRemoteGATTServer> {
   const delays = [800, 1200, 1800, 2500, 3500, 5000, 7000];
   let lastError: unknown = null;
+  // Did the last attempt get a stable link on which the DFU service is absent?
+  // That is a bootloader the browser cannot reach (the stock micro:bit one
+  // offers only the blocklisted 00001530), not a link that failed.
+  let serviceAbsent = false;
   for (let i = 0; i < delays.length; i++) {
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     try {
@@ -274,16 +293,24 @@ async function reconnectToBootloader(
       try {
         await withTimeout(device.gatt!.getPrimaryService(LEGACY_DFU_SERVICE), 3000, `post-connect probe ${i + 1}`);
       } catch (probeErr) {
+        serviceAbsent = (probeErr as DOMException)?.name === 'NotFoundError';
         throw new BluetoothDfuFailedError(`post-connect probe failed: ${(probeErr as Error).message}`);
       }
       trace(`reconnected to bootloader on attempt ${i + 1} (stable)`);
       return server;
     } catch (e) {
       lastError = e;
+      if (!/post-connect probe failed/.test((e as Error)?.message ?? '')) serviceAbsent = false;
       trace(`reconnect attempt ${i + 1} failed: ${(e as Error).message}`);
       try { device.gatt!.disconnect(); } catch { /* ignore */ }
       await delay(delays[i]);
     }
+  }
+  if (serviceAbsent) {
+    // Not resumable (see isResumableDfuError): trying again finds the same
+    // bootloader, so the caller goes to USB straight away.
+    trace('bootloader is up but offers no e95d1530 — not a bootloader the browser can flash');
+    throw new BluetoothDfuServiceMissingError();
   }
   throw new BluetoothDfuFailedError(
     `Could not reconnect to bootloader after ${delays.length} attempts: ${(lastError as Error)?.message ?? lastError}`,
@@ -361,7 +388,7 @@ async function openLegacyDfuChannel(
     },
     dispose: () => {
       control.removeEventListener('characteristicvaluechanged', onNotify);
-      try { void control.stopNotifications(); } catch { /* ignore */ }
+      control.stopNotifications().catch(() => { /* link already gone */ });
     },
   };
 
