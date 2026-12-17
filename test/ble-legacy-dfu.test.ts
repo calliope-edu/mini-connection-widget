@@ -38,13 +38,21 @@ interface Faults {
   dropPackets?: Set<number>;
   /** PRNs (0-based) the browser never sees. */
   dropPrns?: Set<number>;
+  /** Resolve packet writes only after the notification they trigger is out,
+   * as Chrome on Windows can (the PRN for a batch arrives before the write of
+   * its last packet resolves). */
+  lateWriteResolve?: boolean;
 }
 
 class FakeChar extends EventTarget {
   value: DataView | undefined;
+  writeDelayMs = 0;
   constructor(private onWrite: (u8: Uint8Array) => void) { super(); }
   async writeValue(v: BufferSource) { this.onWrite(toU8(v)); }
-  async writeValueWithoutResponse(v: BufferSource) { this.onWrite(toU8(v)); }
+  async writeValueWithoutResponse(v: BufferSource) {
+    this.onWrite(toU8(v));
+    if (this.writeDelayMs) await new Promise((r) => setTimeout(r, this.writeDelayMs));
+  }
   async startNotifications() { return this; }
   async stopNotifications() { return this; }
   notify(bytes: number[]) {
@@ -121,6 +129,8 @@ function fakeBootloader(faults: Faults = {}) {
     }
   });
 
+  if (faults.lateWriteResolve) packet.writeDelayMs = 2;
+
   const service = {
     getCharacteristic: async (uuid: string) => (uuid.startsWith('e95d1531') ? control : packet),
   };
@@ -134,6 +144,15 @@ function fakeBootloader(faults: Faults = {}) {
 test('legacy DFU: a clean stream flashes the image and activates it', async () => {
   const app = appImage();
   const bl = fakeBootloader();
+  await flashOverLegacyDfuWeb({ device: bl.device, hex: hexFor(app) });
+  assert.deepEqual(bl.received(), app);
+  assert.equal(bl.log.activated, true);
+  assert.equal(bl.log.sizeQueries, 0);
+});
+
+test('legacy DFU: a PRN that arrives before its batch\'s last write resolves is not lost', async () => {
+  const app = appImage();
+  const bl = fakeBootloader({ lateWriteResolve: true });
   await flashOverLegacyDfuWeb({ device: bl.device, hex: hexFor(app) });
   assert.deepEqual(bl.received(), app);
   assert.equal(bl.log.activated, true);

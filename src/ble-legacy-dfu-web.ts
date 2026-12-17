@@ -348,6 +348,9 @@ interface LegacyDfuContext {
   disconnected: boolean;
   /** Stream re-synchronisations so far (see streamFirmware). */
   resyncs: number;
+  /** PRNs that arrived before we started waiting for them (Chrome may deliver
+   * the notification before it resolves the write that triggered it). */
+  earlyPrns: number;
   /** Reject every pending response and PRN waiter (disconnect path). */
   rejectAllPending: (e: unknown) => void;
 }
@@ -380,7 +383,7 @@ async function openLegacyDfuChannel(
   };
 
   const ctx: LegacyDfuContext = {
-    control, packet, disconnected: false, prnBytes: 0, resyncs: 0,
+    control, packet, disconnected: false, prnBytes: 0, resyncs: 0, earlyPrns: 0,
     awaitResponse: (requestOpcode, timeoutMs = 20000) =>
       new Promise<Uint8Array>((resolve, reject) => {
         const timer = timeoutMs === null ? undefined : setTimeout(() => {
@@ -396,7 +399,7 @@ async function openLegacyDfuChannel(
       }),
     awaitPrnBytes: (bytes, timeoutMs) =>
       new Promise<boolean>((resolve, reject) => {
-        if (ctx.prnBytes >= bytes) { resolve(true); return; }
+        if (ctx.prnBytes >= bytes) { ctx.earlyPrns += 1; resolve(true); return; }
         const timer = setTimeout(() => { remove(prnWaiters, waiter); resolve(false); }, timeoutMs);
         const waiter: PrnWaiter = {
           bytes,
@@ -564,7 +567,7 @@ async function streamFirmware(
     // after the next full batch from this offset.
     await requestPrn(ctx, trace);
   }
-  trace(`streamed ${total} bytes${ctx.resyncs ? ` (${ctx.resyncs} resync(s))` : ''}`);
+  trace(`streamed ${total} bytes (${ctx.earlyPrns} early PRN(s), ${ctx.resyncs} resync(s))`);
 }
 
 // ---- Characteristic write helpers ------------------------------------------
