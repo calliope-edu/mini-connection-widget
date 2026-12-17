@@ -7,7 +7,7 @@ and how sure we are of it.
 
 Evidence tags: **[measured]** on a real Calliope mini 2, **[binary]** read from the shipped bootloader
 image, **[source]** read from the source code. Background and the editors' state:
-`bluetooth-firmware-fixes.md` (card "Bluetooth-Fixes in DAL und CODAL nachrecherchieren und auflisten").
+[bluetooth-firmware-fixes.md](bluetooth-firmware-fixes.md).
 
 ## Short version
 
