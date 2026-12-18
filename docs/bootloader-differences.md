@@ -59,7 +59,7 @@ bootloader. The micro:bit binary already behaves this way, so they give nothing 
 | Hardening on a second DFU attempt (`9ee8582`) | The progress bar starts from zero on a retry. | Only the progress bar is affected; the transfer logic is the same Nordic SDK 8 code in both. | [source] diff touches display counters only. |
 | Address stays the same (`cd74a17`) | The browser finds the bootloader under the program's address. | Nothing. Neither image sets an address, so neither adds `+1`. `CALLIOPE-NOTES.md` says the stock one increments; that holds for the 2020 mini 3 pre-release, not for this binary. | [binary] no `sd_ble_gap_address_set`/`_get` call (SVC `0x70`/`0x71`) in either image; [measured] today stock bootloader at `F6:4D:1A:E1:D1:4E`, same as the program. |
 | Maximum program size (`DFU_IMAGE_MAX_SIZE_FULL`) | 144 KiB (`0x3C000 − 0x18000`); a larger start is refused. | – | [source] `dfu_types.h` unchanged by Calliope. Not read from the stock binary (it was built with another compiler). |
-| Erasing large programs | 119 KB is erased in about 4.3 s before the start is confirmed; 75 KB in about 3 s. | Sometimes the link drops during the erase (repro #6: Chrome and Python, Calliope bootloader, 4.6–5 s after the start). Today it passed on both. Same erase code in both, same erase time, so it is no difference; it is a risk for large programs with either. | [measured] today with Python: stock 4.31 s and Calliope 4.34 s, both confirmed; stock then took the whole 119 KB in 100 s. Cause of the drop not found. One unmeasured idea: Calliope lights the first LED at the start, which runs the display timer during the erase. |
+| Erasing large programs | 119 KB is erased in about 4.3 s before the start is confirmed (3.6 s once the connection runs at 30 ms); 75 KB in about 3 s. | With either bootloader the link drops in about a third of the transfers when the start is sent right after connecting: Windows changes the connection parameters during the erase, the mini misses the change, and the link is gone 4 s later. Same cause and about the same rate in both, so it is no difference between them. The widget now waits 2.5 s after connecting before the start. See [Link drops while a large program is erased](#link-drops-while-a-large-program-is-erased). | [measured] 2026-12-17, 37 starts with Python. |
 | Entering the bootloader with buttons or Reset | Neither reads a button. The bootloader runs only on the program's DFU command or when no valid program is there. A+B+Reset is the program's pairing gesture. Reset in the bootloader returns to the program if it is still valid. | – | [binary] stock touches no GPIO; [source] Calliope `main.c`. |
 
 ### Other details
@@ -69,6 +69,60 @@ bootloader. The micro:bit binary already behaves this way, so they give nothing 
 - Neither checks a signature; Calliope's only moves the same unsigned service to a UUID browsers allow.
 - A transfer changes only the program. To get Calliope's bootloader onto a mini 1/2, flash a Blocks,
   KI-Training, Python or MakeCode 8.2 file over USB.
+
+### Link drops while a large program is erased
+
+**Cause (measured):** Windows changes the connection parameters about 1 s after it connects to the
+bootloader, on its own: from 15 ms interval / 9.6 s supervision timeout to the bootloader's preferred
+30 ms / 4 s. A client that sends START right after connecting starts the erase before that change. The
+mini misses connection events while it erases, misses the change too, and the two sides lose each
+other at the change's instant; the computer reports the drop 4 s (the new supervision timeout) later,
+4.9–5.3 s after START. The bootloader itself sends no update request (15 ms is already inside its
+15–30 ms range).
+
+Evidence, mini 2 "pepeg", Windows 11, Python client (bleak), program of 119 KB, 2026-12-17. Every run
+read the bootloader from the service list and logged Windows' connection parameters
+(`BluetoothLEDevice.GetConnectionParameters`, `ConnectionParametersChanged`).
+
+| Bootloader | START right after connecting (0.03–0.08 s) | START after Windows' change (1.1–1.8 s) |
+|---|---|---|
+| Calliope (`7ee2550f`) | **8 drops in 19** (full transfers 4/10, start + erase only 4/9) | **0 in 9** |
+| micro:bit (`7be5de96`) | **4 drops in 18** (full transfers 3/10, start + erase only 1/8) | **0 in 8** |
+
+- In all 12 drops Windows never reported the change; in all 42 runs that passed it did, 0.5–1.8 s after
+  connecting. Every drop came 4.93–5.26 s after START.
+- Starts with and without waiting were alternated run by run, so the mini and the room were the same.
+- Calliope's bootloader dropped somewhat more often (8/19 against 4/18). With these counts the
+  difference may be chance; it does not change the cause, and waiting removes it for both.
+- **The first LED at START (`86a9155`) is not the cause:** the micro:bit bootloader has no display code
+  and drops the same way. A variant of Calliope's bootloader that lights the LED only after the erase
+  (built with `Dockerfile.gcc48`, `+16` bytes) was therefore not tested on the mini.
+- **The 4 s supervision timeout is not the cause either:** it only sets when the drop is noticed. A
+  missed parameter change cannot be recovered with any timeout.
+
+**Fix (in the widget):** `ble-legacy-dfu-web.ts` waits until the link to the bootloader has been up
+2.5 s before it sends START (`SETTLE_MS`). That costs about 1.5 s per transfer and works with every
+bootloader already on minis.
+
+Checked in Chrome on 2026-12-18 with the widget itself (Calliope's bootloader, mini 2, 10 transfers
+each, alternating the 119 KB MakeCode program and an 89 KB Blocks program):
+
+| Widget | Drops at START | Transfers that failed for good |
+|---|---|---|
+| without the wait (`calliope-main` before this fix) | **9 in 18 STARTs**, each 5.1–5.4 s after START; START about 0.6 s after connecting | 1 of 10 (both resumes dropped the same way) |
+| with the wait | **0 in 11 STARTs**; the widget waited 1.1–1.4 s more | 0 of 11 |
+
+With the wait every erase took 2.8 s (89 KB) or 3.65 s (119 KB), the times at 30 ms, so Windows' change
+was always done before START. The stock bootloader cannot be tested in Chrome (its service is
+blocklisted).
+
+A bootloader-side fix (for example starting the erase only once the
+connection has settled) would need a new bootloader in every editor and would not help minis that
+keep the micro:bit bootloader.
+
+Repeat: `D:/tmp/1d4f/m2erase.py <hex> <runs> quick|full <label>` (env `START_DELAY=4 WAIT_PARAMS=1`
+waits for the change), `alt.sh` alternates both; results in `results.jsonl` (local, not in the
+repository).
 
 ## Mini 3 (nRF52833, CODAL)
 
@@ -96,8 +150,8 @@ No Calliope change touches the mini 3 bootloader's display.
   one a browser can use for a full transfer, and in nothing we checked is it worse than the micro:bit one.
   MakeCode 9 still builds with `bbc-microbit-classic-gcc` and so ships the micro:bit bootloader; switch it
   to `calliope-mini-classic-gcc#open_link` as in 8.2.3–8.2.5, check with `hexbl.py` (`webdfu=True`), and
-  retest the whole mini 1/2 program, not only the bootloader. The occasional drop while large programs
-  are erased stays either way.
+  retest the whole mini 1/2 program, not only the bootloader. The drop while large programs are erased
+  is the same in both and is avoided by the client waiting before START (done in the widget).
 - **Mini 3: keep the original (`b6b60be3`) for now.** With programs that need no pairing it does what
   browsers need [measured], and three of the Calliope fixes only repair our own earlier builds. The one
   fix that would still help in daily use (`05307e2`, a computer with an old pairing ending the DFU) is in
