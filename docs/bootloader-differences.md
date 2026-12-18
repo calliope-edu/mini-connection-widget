@@ -102,9 +102,21 @@ read the bootloader from the service list and logged Windows' connection paramet
 
 **Fix (in the widget):** `ble-legacy-dfu-web.ts` waits until the link to the bootloader has been up
 2.5 s before it sends START (`SETTLE_MS`). That costs about 1.5 s per transfer and works with every
-bootloader already on minis. Not yet repeated in Chrome with the widget itself (the test minis were
-unplugged before those runs); Chrome uses the same Windows Bluetooth stack, and by its code the widget sent START
-about 0.5–1 s after connecting (400 ms pause, service probe, notifications), inside the same window. A bootloader-side fix (for example starting the erase only once the
+bootloader already on minis.
+
+Checked in Chrome on 2026-12-18 with the widget itself (Calliope's bootloader, mini 2, 10 transfers
+each, alternating the 119 KB MakeCode program and an 89 KB Blocks program):
+
+| Widget | Drops at START | Transfers that failed for good |
+|---|---|---|
+| without the wait (`calliope-main` before this fix) | **9 in 18 STARTs**, each 5.1–5.4 s after START; START about 0.6 s after connecting | 1 of 10 (both resumes dropped the same way) |
+| with the wait | **0 in 11 STARTs**; the widget waited 1.1–1.4 s more | 0 of 11 |
+
+With the wait every erase took 2.8 s (89 KB) or 3.65 s (119 KB), the times at 30 ms, so Windows' change
+was always done before START. The stock bootloader cannot be tested in Chrome (its service is
+blocklisted).
+
+A bootloader-side fix (for example starting the erase only once the
 connection has settled) would need a new bootloader in every editor and would not help minis that
 keep the micro:bit bootloader.
 
